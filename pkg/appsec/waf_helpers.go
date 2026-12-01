@@ -94,7 +94,7 @@ func GetOnLoadEnv(w *AppsecRuntimeConfig) map[string]interface{} {
 }
 
 func GetPreEvalEnv(ctx context.Context, w *AppsecRuntimeConfig, state *AppsecRequestState, request *ParsedRequest) map[string]interface{} {
-	return map[string]interface{}{
+	env := map[string]interface{}{
 		"IsInBand":                request.IsInBand,
 		"IsOutBand":               request.IsOutBand,
 		"req":                     request.HTTPRequest,
@@ -143,6 +143,8 @@ func GetPreEvalEnv(ctx context.Context, w *AppsecRuntimeConfig, state *AppsecReq
 			return w.ValidateRequestWithSchema(ctx, state, request, ref)
 		},
 		"DisableBodyInspection":  func() error { return w.DisableBodyInspection(state) },
+		"ProtocolErrors":         request.ProtocolErrorKinds(),
+		"AllowProtocolError":     func(kind string) error { return w.AllowProtocolError(state, ProtocolErrorKind(kind)) },
 		"ExemptFromChallenge":    func(reason string) error { return w.ExemptFromChallenge(state, request, reason) },
 		requestCtxVar:            withRequestBinding(withScoreBinding(ctx, w, state), w, state, request),
 		"SetRequestScore":        func(points int, category string) error { return w.SetRequestScore(state, points, category) },
@@ -152,6 +154,13 @@ func GetPreEvalEnv(ctx context.Context, w *AppsecRuntimeConfig, state *AppsecReq
 		"RequestScoreReasons":    func() []string { return state.RequestScore.Reasons() },
 		"RequestScoreDetail":     func() string { return state.RequestScore.String() },
 	}
+
+	// Constants, so hooks write AllowProtocolError(ProtocolErrorMalformedURI) and a typo fails at load time.
+	for name, kind := range protocolErrorKinds {
+		env[name] = string(kind)
+	}
+
+	return env
 }
 
 func GetPostEvalEnv(ctx context.Context, w *AppsecRuntimeConfig, state *AppsecRequestState, request *ParsedRequest) map[string]interface{} {

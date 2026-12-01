@@ -182,6 +182,14 @@ func (r *AppsecRunner) processRequest(ctx context.Context, state *appsec.AppsecR
 		return nil
 	}
 
+	if perr := state.DisallowedProtocolError(request); perr != nil {
+		r.logger.Warnf("protocol error %s (%s), dropping request", perr.Kind, perr.Detail)
+		if err = r.AppsecRuntime.DropRequest(state, request, "protocol error: "+string(perr.Kind)); err != nil {
+			r.logger.Errorf("unable to drop request: %s", err)
+		}
+		return nil
+	}
+
 	if request.BodySizeExceeded {
 		// DisableBodyInspection in pre_eval also opts out of the size-exceeded drop:
 		// the operator has explicitly accepted that this request's body will not be
