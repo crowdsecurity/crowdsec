@@ -90,6 +90,7 @@ func GetOnLoadEnv(w *AppsecRuntimeConfig) map[string]interface{} {
 		"SetMaxBodySize":               w.SetMaxBodySize,
 		"SetBodySizeExceededAction":    w.SetBodySizeExceededAction,
 		"SetBodyDecompression":         w.SetBodyDecompression,
+		"SetArgumentsLimit":            w.SetArgumentsLimit,
 	}
 }
 

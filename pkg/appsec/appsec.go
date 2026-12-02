@@ -498,6 +498,8 @@ type AppsecRuntimeConfig struct {
 	DataDir          string
 	// BodySettings controls how oversized request bodies are handled. Settable via on_load hooks.
 	BodySettings BodySettings
+	// ArgumentsLimit, when set, is appended to both engines as SecArgumentsLimit. Settable via on_load hooks.
+	ArgumentsLimit int
 
 	// A pointer, so runners working on a copy of the runtime share budgets.
 	RateLimits *RateLimits
@@ -1739,6 +1741,19 @@ func (w *AppsecRuntimeConfig) SetMaxBodySize(size int64) error {
 
 	w.Logger.Debugf("setting max body size to %d bytes", size)
 	w.BodySettings.MaxSize = size
+	return nil
+}
+
+// SetArgumentsLimit sets SecArgumentsLimit on both engines, overriding the value from the rules.
+// Intended for use in on_load hooks.
+func (w *AppsecRuntimeConfig) SetArgumentsLimit(limit int) error {
+	if limit <= 0 {
+		return errors.New("arguments limit must be a positive integer")
+	}
+
+	w.Logger.Debugf("setting arguments limit to %d", limit)
+	w.ArgumentsLimit = limit
+
 	return nil
 }
 

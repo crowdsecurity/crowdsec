@@ -165,3 +165,125 @@ func TestAppsecProtocolErrors(t *testing.T) {
 
 	runTests(t, tests)
 }
+
+// argsLimit makes coraza drop every argument past the second in-band.
+var argsLimit = []string{"SecArgumentsLimit 2"}
+
+func tooManyArgsRequest(query string, body string) appsec.ParsedRequest {
+	req := appsec.ParsedRequest{
+		ClientIP:    "1.2.3.4",
+		RemoteAddr:  "127.0.0.1",
+		Method:      "GET",
+		URI:         "/?" + query,
+		HTTPRequest: &http.Request{Host: "example.com"},
+	}
+
+	if body != "" {
+		req.Method = "POST"
+		req.Headers = http.Header{"Content-Type": []string{"application/x-www-form-urlencoded"}}
+		req.Body = []byte(body)
+	}
+
+	return req
+}
+
+func requireTooManyArgsDropped(t *testing.T, events []pipeline.Event, responses []appsec.AppsecTempResponse) {
+	t.Helper()
+
+	require.Len(t, responses, 1)
+	require.True(t, responses[0].InBandInterrupt)
+	require.Equal(t, appsec.BanRemediation, responses[0].Action)
+	require.Len(t, events, 2)
+	require.Equal(t, "protocol error: too_many_args", events[1].Parsed["appsec_drop_reason"])
+	// Only the synthetic drop "rule": rule1 would have missed foo, it was truncated.
+	require.Len(t, events[1].Appsec.MatchedRules, 1)
+	require.Equal(t, "protocol error: too_many_args", events[1].Appsec.MatchedRules[0]["name"])
+}
+
+func TestAppsecProtocolErrorTooManyArgs(t *testing.T) {
+	tests := []appsecRuleTest{
+		{
+			name:                "query args over the limit are dropped",
+			expected_load_ok:    true,
+			inband_rules:        argsRule,
+			inband_native_rules: argsLimit,
+			input_request:       tooManyArgsRequest("a=1&b=2&foo=MALICIOUS", ""),
+			output_asserts: func(events []pipeline.Event, responses []appsec.AppsecTempResponse, _ appsec.BodyResponse, statusCode int) {
+				requireTooManyArgsDropped(t, events, responses)
+				require.Equal(t, http.StatusForbidden, statusCode)
+			},
+		},
+		{
+			name:                "body args over the limit are dropped",
+			expected_load_ok:    true,
+			inband_rules:        argsRule,
+			inband_native_rules: argsLimit,
+			input_request:       tooManyArgsRequest("", "a=1&b=2&foo=MALICIOUS"),
+			output_asserts: func(events []pipeline.Event, responses []appsec.AppsecTempResponse, _ appsec.BodyResponse, _ int) {
+				requireTooManyArgsDropped(t, events, responses)
+			},
+		},
+		{
+			name:                "args at the limit pass",
+			expected_load_ok:    true,
+			inband_native_rules: argsLimit,
+			input_request:       tooManyArgsRequest("a=1&b=2", "c=3&d=4"),
+			output_asserts: func(events []pipeline.Event, responses []appsec.AppsecTempResponse, _ appsec.BodyResponse, _ int) {
+				require.Len(t, responses, 1)
+				require.False(t, responses[0].InBandInterrupt)
+				require.Empty(t, events)
+			},
+		},
+		{
+			name:                "allowed in pre_eval goes through WAF evaluation",
+			expected_load_ok:    true,
+			inband_rules:        argsRule,
+			inband_native_rules: argsLimit,
+			pre_eval: []appsec.Hook{
+				{Filter: "1 == 1", Apply: []string{"AllowProtocolError(ProtocolErrorTooManyArgs)"}},
+			},
+			input_request: tooManyArgsRequest("foo=MALICIOUS&a=1&b=2", "c=3&d=4&e=5"),
+			output_asserts: func(events []pipeline.Event, responses []appsec.AppsecTempResponse, _ appsec.BodyResponse, _ int) {
+				require.Len(t, responses, 1)
+				require.True(t, responses[0].InBandInterrupt)
+				require.Len(t, events, 2)
+				require.Empty(t, events[1].Parsed["appsec_drop_reason"])
+				require.Equal(t, "test-rule", events[1].Appsec.MatchedRules[0]["msg"])
+			},
+		},
+		{
+			name:                "allowing another kind still drops",
+			expected_load_ok:    true,
+			inband_rules:        argsRule,
+			inband_native_rules: argsLimit,
+			pre_eval: []appsec.Hook{
+				{Filter: "1 == 1", Apply: []string{"AllowProtocolError(ProtocolErrorMalformedURI)"}},
+			},
+			input_request: tooManyArgsRequest("a=1&b=2&foo=MALICIOUS", ""),
+			output_asserts: func(events []pipeline.Event, responses []appsec.AppsecTempResponse, _ appsec.BodyResponse, _ int) {
+				requireTooManyArgsDropped(t, events, responses)
+			},
+		},
+		{
+			name:             "SetArgumentsLimit overrides the rules, in both bands",
+			expected_load_ok: true,
+			inband_rules:     argsRule,
+			// Would let the request through without the helper.
+			inband_native_rules: []string{"SecArgumentsLimit 1000"},
+			on_load: []appsec.Hook{
+				{Apply: []string{"SetArgumentsLimit(2)"}},
+			},
+			input_request: tooManyArgsRequest("a=1&b=2&foo=MALICIOUS", ""),
+			output_asserts: func(events []pipeline.Event, responses []appsec.AppsecTempResponse, _ appsec.BodyResponse, _ int) {
+				require.Len(t, responses, 1)
+				require.True(t, responses[0].InBandInterrupt)
+				require.Len(t, events, 3)
+				require.Equal(t, "protocol error: too_many_args", events[1].Parsed["appsec_drop_reason"])
+				require.Equal(t, "protocol error: too_many_args", events[2].Parsed["appsec_drop_reason"])
+				require.True(t, events[2].Appsec.HasOutBandMatches)
+			},
+		},
+	}
+
+	runTests(t, tests)
+}
