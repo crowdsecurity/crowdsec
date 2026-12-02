@@ -41,7 +41,17 @@ func StartRunSvc(
 
 	agentReady := make(chan bool, 1)
 
-	// Enable profiling early
+	// pprof listens on its own (localhost by default) listener, so profiling
+	// is available immediately, independent of prometheus and agentReady.
+	// Not in test mode: "crowdsec -t" runs next to the service and would hit its port.
+	if cConfig.PProf != nil && !flags.TestMode {
+		go func() {
+			defer trace.ReportPanic()
+			servePprof(cConfig.PProf)
+		}()
+	}
+
+	// Serve prometheus metrics
 	if cConfig.Prometheus != nil {
 		var dbClient *database.Client
 

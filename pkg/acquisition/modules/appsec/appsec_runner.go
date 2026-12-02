@@ -84,6 +84,10 @@ func (r *AppsecRunner) newEngine(datadir string, band string, collections []apps
 
 	//While loading rules, we dedup rules based on their content, while keeping the order
 	rules := r.MergeDedupRules(collections, logger)
+	if limit := r.AppsecRuntime.ArgumentsLimit; limit > 0 {
+		// Last, so it wins over any SecArgumentsLimit from the rules.
+		rules += fmt.Sprintf("\nSecArgumentsLimit %d", limit)
+	}
 
 	cfg := coraza.NewWAFConfig().WithDirectives(rules).WithRootFS(os.DirFS(datadir)).WithDebugLogger(appsec.NewCrzLogger(logger))
 	if !opts.DisableBodyInspection {
@@ -182,6 +186,11 @@ func (r *AppsecRunner) processRequest(ctx context.Context, state *appsec.AppsecR
 		return nil
 	}
 
+	if perr := state.DisallowedProtocolError(request); perr != nil {
+		r.dropProtocolError(state, request, perr)
+		return nil
+	}
+
 	if request.BodySizeExceeded {
 		// DisableBodyInspection in pre_eval also opts out of the size-exceeded drop:
 		// the operator has explicitly accepted that this request's body will not be
@@ -203,13 +212,13 @@ func (r *AppsecRunner) processRequest(ctx context.Context, state *appsec.AppsecR
 
 	state.Tx.ProcessConnection(request.ClientIP, 0, "", 0)
 
-	for k, v := range request.Args {
-		for _, vv := range v {
-			state.Tx.AddGetRequestArgument(k, vv)
-		}
-	}
-
+	// ProcessURI already extracts ARGS_GET from the query string.
 	state.Tx.ProcessURI(request.URI, request.Method, request.Proto)
+
+	// Before phase 1, so no rule runs on a truncated ARGS_GET.
+	if r.dropOnTooManyArgs(state, request) {
+		return nil
+	}
 
 	for k, vr := range request.Headers {
 		for _, v := range vr {
@@ -257,9 +266,36 @@ func (r *AppsecRunner) processRequest(ctx context.Context, state *appsec.AppsecR
 
 	if in != nil {
 		r.logger.Debugf("rules matched for body : %d", in.RuleID)
+		return nil
 	}
 
+	// Coraza truncates ARGS_POST and runs phase 2 in the same call, so this can only come after.
+	r.dropOnTooManyArgs(state, request)
+
 	return nil
+}
+
+func (r *AppsecRunner) dropProtocolError(state *appsec.AppsecRequestState, request *appsec.ParsedRequest, perr *appsec.ProtocolError) {
+	r.logger.Warnf("protocol error %s (%s), dropping request", perr.Kind, perr.Detail)
+
+	if err := r.AppsecRuntime.DropRequest(state, request, "protocol error: "+string(perr.Kind)); err != nil {
+		r.logger.Errorf("unable to drop request: %s", err)
+	}
+}
+
+// dropOnTooManyArgs drops the request if coraza discarded arguments over SecArgumentsLimit,
+// unless pre_eval allowed it. It reports whether the request was dropped.
+func (r *AppsecRunner) dropOnTooManyArgs(state *appsec.AppsecRequestState, request *appsec.ParsedRequest) bool {
+	if state.Tx.Variables().ArgumentsLimitReached().Get() != "1" || state.AllowedProtocolErrors[appsec.ProtocolErrorTooManyArgs] {
+		return false
+	}
+
+	r.dropProtocolError(state, request, &appsec.ProtocolError{
+		Kind:   appsec.ProtocolErrorTooManyArgs,
+		Detail: "arguments over SecArgumentsLimit were not inspected",
+	})
+
+	return true
 }
 
 func (r *AppsecRunner) ProcessInBandRules(ctx context.Context, state *appsec.AppsecRequestState, request *appsec.ParsedRequest) error {

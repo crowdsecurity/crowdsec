@@ -166,6 +166,9 @@ func (h *Hook) Build(ctx context.Context, stage hookStage, patcher *appsecExprPa
 	}
 	if h.Filter != "" {
 		program, err := expr.Compile(h.Filter, opts...) // FIXME: opts
+		if err == nil {
+			err = checkUnknownNames(program, opts)
+		}
 		if err != nil {
 			return fmt.Errorf("unable to compile filter %s : %w", h.Filter, err)
 		}
@@ -175,6 +178,9 @@ func (h *Hook) Build(ctx context.Context, stage hookStage, patcher *appsecExprPa
 
 	for _, apply := range h.Apply {
 		program, err := expr.Compile(apply, opts...)
+		if err == nil {
+			err = checkUnknownNames(program, opts)
+		}
 		if err != nil {
 			return fmt.Errorf("unable to compile apply %s : %w", apply, err)
 		}
@@ -263,6 +269,10 @@ type AppsecRequestState struct {
 	CookiePowDifficulty int  // PoW difficulty proven by the client for the current cookie (0 if no/invalid cookie)
 	ChallengeDifficulty *int // per-request PoW difficulty override (nil = use runtime default)
 
+	// ChallengePage holds the SetChallengeTitle/Meta/TemplateVar overrides.
+	// Not cleared by ResetResponse so pre_eval values reach the page.
+	ChallengePage challenge.PageOverrides
+
 	// SubmissionRejection is set by RejectSubmission inside an
 	// on_challenge_submit hook to refuse cookie issuance for the current
 	// challenge submission. nil for any other phase / outcome.
@@ -321,6 +331,21 @@ type AppsecRequestState struct {
 	// copied into pipeline.AppsecEvent.HookVars when an event is emitted.
 	HookVars              map[string]string
 	DisableBodyInspection bool
+
+	// AllowedProtocolErrors holds the protocol error kinds pre_eval allowed for this request.
+	AllowedProtocolErrors map[ProtocolErrorKind]bool
+}
+
+// DisallowedProtocolError returns the first protocol error of request that pre_eval did not
+// allow, or nil.
+func (s *AppsecRequestState) DisallowedProtocolError(request *ParsedRequest) *ProtocolError {
+	for i := range request.ProtocolErrors {
+		if !s.AllowedProtocolErrors[request.ProtocolErrors[i].Kind] {
+			return &request.ProtocolErrors[i]
+		}
+	}
+
+	return nil
 }
 
 func (s *AppsecRequestState) ResetResponse(cfg *AppsecConfig) {
@@ -404,6 +429,9 @@ type BodySettings struct {
 	// Action controls what happens when a body exceeds MaxSize:
 	// "drop" (default) - block the request, "partial" - inspect up to MaxSize bytes, "allow" - skip body inspection.
 	Action string `yaml:"body_size_exceeded_action"`
+	// Decompress inspects bodies with a gzip or deflate Content-Encoding after decompressing them.
+	// MaxSize and Action apply to the decompressed data. Enabled by default.
+	Decompress bool `yaml:"decompress_body"`
 }
 
 // AppsecPhaseConfig holds configuration scoped to a specific phase (inband or outofband).
@@ -470,6 +498,8 @@ type AppsecRuntimeConfig struct {
 	DataDir          string
 	// BodySettings controls how oversized request bodies are handled. Settable via on_load hooks.
 	BodySettings BodySettings
+	// ArgumentsLimit, when set, is appended to both engines as SecArgumentsLimit. Settable via on_load hooks.
+	ArgumentsLimit int
 
 	// A pointer, so runners working on a copy of the runtime share budgets.
 	RateLimits *RateLimits
@@ -1070,8 +1100,9 @@ func (wc *AppsecConfig) Build(ctx context.Context, hub *cwhub.Hub) (*AppsecRunti
 	ret.Config = wc
 	ret.DefaultRemediation = wc.DefaultRemediation
 	ret.BodySettings = BodySettings{
-		MaxSize: DefaultMaxBodySize,
-		Action:  BodySizeActionDrop,
+		MaxSize:    DefaultMaxBodySize,
+		Action:     BodySizeActionDrop,
+		Decompress: true,
 	}
 
 	wc.Logger.Tracef("Loading config %+v", wc)
@@ -1713,6 +1744,19 @@ func (w *AppsecRuntimeConfig) SetMaxBodySize(size int64) error {
 	return nil
 }
 
+// SetArgumentsLimit sets SecArgumentsLimit on both engines, overriding the value from the rules.
+// Intended for use in on_load hooks.
+func (w *AppsecRuntimeConfig) SetArgumentsLimit(limit int) error {
+	if limit <= 0 {
+		return errors.New("arguments limit must be a positive integer")
+	}
+
+	w.Logger.Debugf("setting arguments limit to %d", limit)
+	w.ArgumentsLimit = limit
+
+	return nil
+}
+
 // SendChallenge issues a challenge HTML page for the current request. Cookie
 // and submission handling live in ProcessOnChallengeRules; by the time this
 // runs, state.Fingerprint has already been populated if a valid cookie was
@@ -1890,7 +1934,7 @@ func (w *AppsecRuntimeConfig) SendChallenge(ctx context.Context, state *AppsecRe
 
 	w.requestLogger(state).Debugf("sending challenge at difficulty %d (client proved %d)", target, state.CookiePowDifficulty)
 
-	challengePage, err := w.ChallengeRuntime.GetChallengePage(ctx, request.HTTPRequest.UserAgent(), target)
+	challengePage, err := w.ChallengeRuntime.GetChallengePage(ctx, request.HTTPRequest.UserAgent(), target, &state.ChallengePage)
 	if err != nil {
 		return fmt.Errorf("unable to get challenge page: %w", err)
 	}
@@ -2030,6 +2074,14 @@ func (w *AppsecRuntimeConfig) GrantAllowlistCookieInline(state *AppsecRequestSta
 	return nil
 }
 
+// SetBodyDecompression enables or disables decompression of request bodies before inspection.
+// Intended for use in on_load hooks.
+func (w *AppsecRuntimeConfig) SetBodyDecompression(enabled bool) error {
+	w.Logger.Debugf("setting body decompression to %t", enabled)
+	w.BodySettings.Decompress = enabled
+	return nil
+}
+
 // SetBodySizeExceededAction sets what happens when the body exceeds the maximum size.
 // Valid values: "drop" (block request), "partial" (inspect up to max size), "allow" (skip body inspection).
 // Intended for use in on_load hooks.
@@ -2043,6 +2095,23 @@ func (w *AppsecRuntimeConfig) SetBodySizeExceededAction(action string) error {
 	default:
 		return fmt.Errorf("invalid body_size_exceeded_action %q (must be %s, %s, or %s)", action, BodySizeActionDrop, BodySizeActionPartial, BodySizeActionAllow)
 	}
+}
+
+// AllowProtocolError lets the current request through WAF evaluation despite protocol errors
+// of the given kind. Intended for use in pre_eval hooks.
+func (w *AppsecRuntimeConfig) AllowProtocolError(state *AppsecRequestState, kind ProtocolErrorKind) error {
+	if !kind.valid() {
+		return fmt.Errorf("unknown protocol error %q", kind)
+	}
+
+	if state.AllowedProtocolErrors == nil {
+		state.AllowedProtocolErrors = make(map[ProtocolErrorKind]bool)
+	}
+
+	state.AllowedProtocolErrors[kind] = true
+	w.requestLogger(state).Debugf("protocol error %q allowed for this request", kind)
+
+	return nil
 }
 
 // DisableBodyInspection prevents Coraza from processing the request body for the current request.

@@ -10,11 +10,14 @@ import (
 	"net/url"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/go-openapi/strfmt"
+	"github.com/golang-jwt/jwt/v4"
 	"github.com/jarcoal/httpmock"
 	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/assert"
@@ -1039,11 +1042,11 @@ func TestAPICPush(t *testing.T) {
 			expectedCalls: 0,
 		},
 		{
-			name:          "1 request per 50 alerts",
+			name:          "1 request per 200 alerts",
 			expectedCalls: 2,
 			alerts: func() []*models.Alert {
-				alerts := make([]*models.Alert, 100)
-				for i := range 100 {
+				alerts := make([]*models.Alert, 400)
+				for i := range 400 {
 					alerts[i] = &models.Alert{
 						Scenario:        new("crowdsec/test"),
 						ScenarioHash:    new("certified"),
@@ -1094,6 +1097,325 @@ func TestAPICPush(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, tc.expectedCalls, httpmock.GetTotalCallCount())
 		})
+	}
+}
+
+func TestAPICPushSlowCAPI(t *testing.T) {
+	ctx := t.Context()
+	api := getAPIC(t, ctx)
+	api.pushInterval = time.Millisecond
+	api.pushIntervalFirst = time.Millisecond
+
+	httpmock.Activate()
+	defer httpmock.DeactivateAndReset()
+
+	url, err := url.ParseRequestURI("http://api.crowdsec.net/")
+	require.NoError(t, err)
+
+	api.apiClient, err = apiclient.NewDefaultClient(url, "/api", "", nil)
+	require.NoError(t, err)
+
+	var inFlight, maxInFlight atomic.Int32
+
+	httpmock.RegisterResponder("POST", "http://api.crowdsec.net/api/signals", func(*http.Request) (*http.Response, error) {
+		n := inFlight.Add(1)
+		defer inFlight.Add(-1)
+
+		for cur := maxInFlight.Load(); n > cur && !maxInFlight.CompareAndSwap(cur, n); cur = maxInFlight.Load() {
+		}
+
+		time.Sleep(100 * time.Millisecond)
+
+		return httpmock.NewBytesResponse(200, []byte{}), nil
+	})
+
+	go func() {
+		// many ticks happen while each push is still running
+		for range 10 {
+			api.AlertsAddChan <- []*models.Alert{{
+				Scenario:        new("crowdsec/test"),
+				ScenarioHash:    new("certified"),
+				ScenarioVersion: new("v1.0"),
+				Simulated:       new(false),
+				Source:          &models.Source{},
+			}}
+
+			time.Sleep(50 * time.Millisecond)
+		}
+
+		time.Sleep(200 * time.Millisecond)
+		api.Shutdown()
+	}()
+
+	require.NoError(t, api.Push(ctx))
+	require.Greater(t, httpmock.GetTotalCallCount(), 1)
+	require.Equal(t, int32(1), maxInFlight.Load())
+}
+
+func TestSplitSignals(t *testing.T) {
+	signal := func(scenario string) *modelscapi.AddSignalsRequestItem {
+		return &modelscapi.AddSignalsRequestItem{Scenario: new(scenario)}
+	}
+
+	signalSize := func(s *modelscapi.AddSignalsRequestItem) int {
+		raw, err := json.Marshal(s)
+		require.NoError(t, err)
+
+		return len(raw)
+	}
+
+	small := signal("a")
+	big := signal(strings.Repeat("b", 10000))
+	// room for exactly 2 small signals: brackets, newline, 2 signals with their separator
+	twoSmall := 3 + 2*(signalSize(small)+1)
+
+	tests := []struct {
+		name     string
+		signals  []*modelscapi.AddSignalsRequestItem
+		maxItems int
+		maxBytes int
+		expected []int
+	}{
+		{
+			name:     "empty",
+			maxItems: 2,
+			maxBytes: 1024,
+			expected: nil,
+		},
+		{
+			name:     "split on count",
+			signals:  []*modelscapi.AddSignalsRequestItem{small, small, small, small, small},
+			maxItems: 2,
+			maxBytes: 1024,
+			expected: []int{2, 2, 1},
+		},
+		{
+			name:     "split on size",
+			signals:  []*modelscapi.AddSignalsRequestItem{small, small, small, small, small},
+			maxItems: 100,
+			maxBytes: twoSmall,
+			expected: []int{2, 2, 1},
+		},
+		{
+			name:     "one byte short",
+			signals:  []*modelscapi.AddSignalsRequestItem{small, small, small},
+			maxItems: 100,
+			maxBytes: twoSmall - 1,
+			expected: []int{1, 1, 1},
+		},
+		{
+			name:     "oversized signal is dropped",
+			signals:  []*modelscapi.AddSignalsRequestItem{small, big, small},
+			maxItems: 100,
+			maxBytes: twoSmall,
+			expected: []int{2},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			batches := splitSignals(tc.signals, tc.maxItems, tc.maxBytes)
+
+			var sizes []int
+
+			for _, batch := range batches {
+				sizes = append(sizes, len(batch))
+
+				body, err := json.Marshal(batch)
+				require.NoError(t, err)
+				require.LessOrEqual(t, len(body)+1, tc.maxBytes)
+			}
+
+			require.Equal(t, tc.expected, sizes)
+		})
+	}
+}
+
+// testJWT returns an unsigned token: the client only reads its claims.
+func testJWT(t *testing.T, claims jwt.MapClaims) string {
+	t.Helper()
+
+	raw, err := jwt.NewWithClaims(jwt.SigningMethodNone, claims).SignedString(jwt.UnsafeAllowNoneSignatureType)
+	require.NoError(t, err)
+
+	return raw
+}
+
+func TestCurrentPushSchedule(t *testing.T) {
+	ctx := t.Context()
+
+	tests := []struct {
+		name     string
+		claims   jwt.MapClaims
+		interval time.Duration
+		cooldown time.Duration
+	}{
+		{"no token", nil, 5 * time.Minute, 0},
+		{"not enrolled", jwt.MapClaims{"id": "machine"}, 5 * time.Minute, 0},
+		{"not enrolled, stale plan claim", jwt.MapClaims{"id": "machine", "subscription_type": apiclient.SubscriptionTypeCommunity}, 5 * time.Minute, 0},
+		{"community", jwt.MapClaims{"organization_id": "org", "subscription_type": apiclient.SubscriptionTypeCommunity}, 10 * time.Second, time.Minute},
+		{"enterprise", jwt.MapClaims{"organization_id": "org", "subscription_type": apiclient.SubscriptionTypeEnterprise}, 10 * time.Second, 0},
+		{"secops", jwt.MapClaims{"organization_id": "org", "subscription_type": apiclient.SubscriptionTypeSecOps}, 10 * time.Second, 0},
+		{"enrolled, no plan", jwt.MapClaims{"organization_id": "org"}, 10 * time.Second, 0},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			url, err := url.ParseRequestURI("http://api.crowdsec.net/")
+			require.NoError(t, err)
+
+			api := getAPIC(t, ctx)
+			api.apiClient = apiclient.NewClient(&apiclient.Config{URL: url, VersionPrefix: "v3"})
+
+			if tc.claims != nil {
+				api.apiClient.GetClient().Transport.(*apiclient.JWTTransport).Token = testJWT(t, tc.claims)
+			}
+
+			api.setEnrollment()
+
+			interval, cooldown := api.currentPushSchedule()
+			require.Equal(t, tc.interval, interval)
+			require.Equal(t, tc.cooldown, cooldown)
+		})
+	}
+}
+
+// A network error drops the token until the next login: the schedule keeps the last known
+// state meanwhile, and follows the new token after the login.
+func TestPushScheduleAfterTokenReset(t *testing.T) {
+	ctx := t.Context()
+
+	notEnrolled := jwt.MapClaims{"id": "machine"}
+	community := jwt.MapClaims{"organization_id": "org", "subscription_type": apiclient.SubscriptionTypeCommunity}
+	enterprise := jwt.MapClaims{"organization_id": "org", "subscription_type": apiclient.SubscriptionTypeEnterprise}
+
+	tests := []struct {
+		name          string
+		before        jwt.MapClaims
+		after         jwt.MapClaims
+		wantBefore    time.Duration
+		wantAfter     time.Duration
+		cooldownAfter time.Duration
+	}{
+		{"not enrolled", notEnrolled, notEnrolled, 5 * time.Minute, 5 * time.Minute, 0},
+		{"enrolled while running", notEnrolled, community, 5 * time.Minute, 10 * time.Second, time.Minute},
+		{"community", community, community, 10 * time.Second, 10 * time.Second, time.Minute},
+		{"enterprise", enterprise, enterprise, 10 * time.Second, 10 * time.Second, 0},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			httpmock.Activate()
+			defer httpmock.DeactivateAndReset()
+
+			login := func(claims jwt.MapClaims) {
+				httpmock.RegisterResponder("POST", "http://foobar/v3/watchers/login", httpmock.NewBytesResponder(
+					200, jsonMarshalX(models.WatcherAuthResponse{
+						Code:   200,
+						Expire: time.Now().Add(time.Hour).UTC().Format(time.RFC3339),
+						Token:  testJWT(t, claims),
+					}),
+				))
+			}
+
+			httpmock.RegisterResponder("GET", "http://foobar/v3/decisions/stream", httpmock.NewBytesResponder(200, []byte("{}")))
+			login(tc.before)
+
+			api, err := NewAPIC(ctx, &csconfig.OnlineApiClientCfg{
+				Credentials: &csconfig.ApiCredentialsCfg{URL: "http://foobar/", Login: "foo", Password: "bar"},
+				Sharing:     new(true),
+				PullConfig:  csconfig.CapiPullConfig{Community: new(true), Blocklists: new(true)},
+			}, getDBClient(t, ctx), LoadTestConfig(t).API.Server.ConsoleConfig, nil)
+			require.NoError(t, err)
+
+			interval, _ := api.currentPushSchedule()
+			require.Equal(t, tc.wantBefore, interval)
+
+			api.apiClient.GetClient().Transport.(*apiclient.JWTTransport).ResetToken()
+
+			interval, _ = api.currentPushSchedule()
+			require.Equal(t, tc.wantBefore, interval)
+
+			// the next request logs in again
+			login(tc.after)
+
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://foobar/v3/decisions/stream", http.NoBody)
+			require.NoError(t, err)
+
+			resp, err := api.apiClient.GetClient().Do(req)
+			require.NoError(t, err)
+			resp.Body.Close()
+
+			interval, cooldown := api.currentPushSchedule()
+			require.Equal(t, tc.wantAfter, interval)
+			require.Equal(t, tc.cooldownAfter, cooldown)
+		})
+	}
+}
+
+func TestAPICPushCooldown(t *testing.T) {
+	ctx := t.Context()
+	api := getAPIC(t, ctx)
+	api.pushInterval = 10 * time.Millisecond
+	api.pushIntervalFirst = 10 * time.Millisecond
+	api.pushCooldown = 300 * time.Millisecond
+
+	httpmock.Activate()
+	defer httpmock.DeactivateAndReset()
+
+	url, err := url.ParseRequestURI("http://api.crowdsec.net/")
+	require.NoError(t, err)
+
+	api.apiClient, err = apiclient.NewDefaultClient(url, "/api", "", nil)
+	require.NoError(t, err)
+
+	var (
+		mu       sync.Mutex
+		requests []time.Time
+	)
+
+	httpmock.RegisterResponder("POST", "http://api.crowdsec.net/api/signals", func(*http.Request) (*http.Response, error) {
+		mu.Lock()
+		requests = append(requests, time.Now())
+		mu.Unlock()
+
+		return httpmock.NewBytesResponse(200, []byte{}), nil
+	})
+
+	alert := []*models.Alert{{
+		Scenario:        new("crowdsec/test"),
+		ScenarioHash:    new("certified"),
+		ScenarioVersion: new("v1.0"),
+		Simulated:       new(false),
+		Source:          &models.Source{},
+	}}
+
+	var firstAlert time.Time
+
+	go func() {
+		// a steady stream, longer than a few cooldowns
+		firstAlert = time.Now()
+		for range 100 {
+			api.AlertsAddChan <- alert
+
+			time.Sleep(10 * time.Millisecond)
+		}
+
+		// let the last signals go out on a tick, so that shutdown has nothing left to flush
+		time.Sleep(500 * time.Millisecond)
+		api.Shutdown()
+	}()
+
+	require.NoError(t, api.Push(ctx))
+
+	mu.Lock()
+	defer mu.Unlock()
+
+	require.GreaterOrEqual(t, len(requests), 3)
+	require.Less(t, requests[0].Sub(firstAlert), 100*time.Millisecond, "the first alert after a quiet period is not delayed")
+
+	for i := 1; i < len(requests); i++ {
+		require.GreaterOrEqual(t, requests[i].Sub(requests[i-1]), 250*time.Millisecond, "a steady stream is batched")
 	}
 }
 
