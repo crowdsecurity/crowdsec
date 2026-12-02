@@ -31,7 +31,7 @@ detect:
   # Detect apache2, or detect log files directly (rpm-based systems)
   apache2-file-httpd:
     when:
-      - Systemd.UnitInstalled("httpd.service") or len(Path.Glob("/var/log/httpd/*.log")) > 0
+      - (Systemd.UnitInstalled("httpd.service") and not Systemd.UnitInstalled("apache2.service")) or len(Path.Glob("/var/log/httpd/*.log")) > 0
       # a direct way to detect distribution family (usually not necessary)
       # - Host.PlatformFamily in ['rhel', 'fedora', 'suse']
     hub_spec:
