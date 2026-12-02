@@ -89,7 +89,7 @@ type apic struct {
 	pullCommunity  bool
 	shareSignals   bool
 
-	// what the last token said, see enrollment()
+	// what the last token said, see setEnrollment()
 	tokenMu  sync.Mutex
 	enrolled bool
 	plan     string
@@ -258,6 +258,7 @@ func NewAPIC(ctx context.Context, config *csconfig.OnlineApiClientCfg, dbClient 
 		VersionPrefix:  "v3",
 		UpdateScenario: ret.FetchScenariosListFromDB,
 		TokenSave: func(ctx context.Context, token string) error {
+			ret.setEnrollment()
 			return dbClient.SaveAPICToken(ctx, token)
 		},
 	})
@@ -286,6 +287,7 @@ func (a *apic) Authenticate(ctx context.Context, config *csconfig.OnlineApiClien
 		log.Debug("using valid token from DB")
 		transport.Token = token.Raw
 		transport.Expiration = token.ExpiresAt
+		a.setEnrollment()
 
 		return nil
 	}
@@ -313,6 +315,7 @@ func (a *apic) Authenticate(ctx context.Context, config *csconfig.OnlineApiClien
 	}
 
 	transport.Token = authResp.Token
+	a.setEnrollment()
 
 	return a.dbClient.SaveAPICToken(ctx, authResp.Token)
 }
@@ -393,16 +396,19 @@ func (a *apic) Push(ctx context.Context) error {
 	}
 }
 
-// enrollment returns the enrollment and plan from the current token. The token is
-// dropped on network errors until the next login: then it returns the last known ones.
-func (a *apic) enrollment() (bool, string) {
+// setEnrollment reads the enrollment and plan from the current token. Called on each new token
+// only: the token is dropped on network errors, and the last known values must stay.
+func (a *apic) setEnrollment() {
 	a.tokenMu.Lock()
 	defer a.tokenMu.Unlock()
 
-	if t, ok := a.apiClient.GetClient().Transport.(*apiclient.JWTTransport); ok && t.Token != "" {
-		a.enrolled = a.apiClient.IsEnrolled()
-		a.plan = a.apiClient.GetSubscriptionType()
-	}
+	a.enrolled = a.apiClient.IsEnrolled()
+	a.plan = a.apiClient.GetSubscriptionType()
+}
+
+func (a *apic) enrollment() (bool, string) {
+	a.tokenMu.Lock()
+	defer a.tokenMu.Unlock()
 
 	return a.enrolled, a.plan
 }

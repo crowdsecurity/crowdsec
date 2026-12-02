@@ -170,6 +170,7 @@ func TestUpgradeMetricsInterval(t *testing.T) {
 			api := getAPIC(t, ctx)
 			api.apiClient = apiclient.NewClient(&apiclient.Config{URL: url, VersionPrefix: "v3"})
 			api.apiClient.GetClient().Transport.(*apiclient.JWTTransport).Token = testJWT(t, tc.claims)
+			api.setEnrollment()
 			api.metricsInterval = tc.start
 
 			require.Equal(t, tc.wantUpgrade, api.upgradeMetricsInterval())

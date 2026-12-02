@@ -1271,6 +1271,8 @@ func TestCurrentPushSchedule(t *testing.T) {
 				api.apiClient.GetClient().Transport.(*apiclient.JWTTransport).Token = testJWT(t, tc.claims)
 			}
 
+			api.setEnrollment()
+
 			interval, cooldown := api.currentPushSchedule()
 			require.Equal(t, tc.interval, interval)
 			require.Equal(t, tc.cooldown, cooldown)
@@ -1278,40 +1280,75 @@ func TestCurrentPushSchedule(t *testing.T) {
 	}
 }
 
-// A network error drops the token until the next login: the schedule must not fall back to "not enrolled".
+// A network error drops the token until the next login: the schedule keeps the last known
+// state meanwhile, and follows the new token after the login.
 func TestPushScheduleAfterTokenReset(t *testing.T) {
 	ctx := t.Context()
 
+	notEnrolled := jwt.MapClaims{"id": "machine"}
+	community := jwt.MapClaims{"organization_id": "org", "subscription_type": apiclient.SubscriptionTypeCommunity}
+	enterprise := jwt.MapClaims{"organization_id": "org", "subscription_type": apiclient.SubscriptionTypeEnterprise}
+
 	tests := []struct {
-		name     string
-		claims   jwt.MapClaims
-		interval time.Duration
-		cooldown time.Duration
+		name          string
+		before        jwt.MapClaims
+		after         jwt.MapClaims
+		wantBefore    time.Duration
+		wantAfter     time.Duration
+		cooldownAfter time.Duration
 	}{
-		{"not enrolled", jwt.MapClaims{"id": "machine"}, 5 * time.Minute, 0},
-		{"community", jwt.MapClaims{"organization_id": "org", "subscription_type": apiclient.SubscriptionTypeCommunity}, 10 * time.Second, time.Minute},
-		{"enterprise", jwt.MapClaims{"organization_id": "org", "subscription_type": apiclient.SubscriptionTypeEnterprise}, 10 * time.Second, 0},
+		{"not enrolled", notEnrolled, notEnrolled, 5 * time.Minute, 5 * time.Minute, 0},
+		{"enrolled while running", notEnrolled, community, 5 * time.Minute, 10 * time.Second, time.Minute},
+		{"community", community, community, 10 * time.Second, 10 * time.Second, time.Minute},
+		{"enterprise", enterprise, enterprise, 10 * time.Second, 10 * time.Second, 0},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			url, err := url.ParseRequestURI("http://api.crowdsec.net/")
+			httpmock.Activate()
+			defer httpmock.DeactivateAndReset()
+
+			login := func(claims jwt.MapClaims) {
+				httpmock.RegisterResponder("POST", "http://foobar/v3/watchers/login", httpmock.NewBytesResponder(
+					200, jsonMarshalX(models.WatcherAuthResponse{
+						Code:   200,
+						Expire: time.Now().Add(time.Hour).UTC().Format(time.RFC3339),
+						Token:  testJWT(t, claims),
+					}),
+				))
+			}
+
+			httpmock.RegisterResponder("GET", "http://foobar/v3/decisions/stream", httpmock.NewBytesResponder(200, []byte("{}")))
+			login(tc.before)
+
+			api, err := NewAPIC(ctx, &csconfig.OnlineApiClientCfg{
+				Credentials: &csconfig.ApiCredentialsCfg{URL: "http://foobar/", Login: "foo", Password: "bar"},
+				Sharing:     new(true),
+				PullConfig:  csconfig.CapiPullConfig{Community: new(true), Blocklists: new(true)},
+			}, getDBClient(t, ctx), LoadTestConfig(t).API.Server.ConsoleConfig, nil)
 			require.NoError(t, err)
 
-			api := getAPIC(t, ctx)
-			api.apiClient = apiclient.NewClient(&apiclient.Config{URL: url, VersionPrefix: "v3"})
-			transport := api.apiClient.GetClient().Transport.(*apiclient.JWTTransport)
-			transport.Token = testJWT(t, tc.claims)
+			interval, _ := api.currentPushSchedule()
+			require.Equal(t, tc.wantBefore, interval)
+
+			api.apiClient.GetClient().Transport.(*apiclient.JWTTransport).ResetToken()
+
+			interval, _ = api.currentPushSchedule()
+			require.Equal(t, tc.wantBefore, interval)
+
+			// the next request logs in again
+			login(tc.after)
+
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://foobar/v3/decisions/stream", http.NoBody)
+			require.NoError(t, err)
+
+			resp, err := api.apiClient.GetClient().Do(req)
+			require.NoError(t, err)
+			resp.Body.Close()
 
 			interval, cooldown := api.currentPushSchedule()
-			require.Equal(t, tc.interval, interval)
-			require.Equal(t, tc.cooldown, cooldown)
-
-			transport.ResetToken()
-
-			interval, cooldown = api.currentPushSchedule()
-			require.Equal(t, tc.interval, interval)
-			require.Equal(t, tc.cooldown, cooldown)
+			require.Equal(t, tc.wantAfter, interval)
+			require.Equal(t, tc.cooldownAfter, cooldown)
 		})
 	}
 }
