@@ -163,6 +163,14 @@ func testAppSecEngine(t *testing.T, test appsecRuleTest) {
 	AppsecRuntime.InBandRules = []appsec.AppsecCollection{{Rules: inbandRules, NativeRules: nativeInbandRules}}
 	AppsecRuntime.OutOfBandRules = []appsec.AppsecCollection{{Rules: outofbandRules, NativeRules: nativeOutofbandRules}}
 
+	// Same order as config.go: on_load runs before the runners build their engines.
+	if err := AppsecRuntime.ProcessOnLoadRules(); err != nil {
+		if !test.expected_load_ok {
+			return
+		}
+		t.Fatalf("unable to process on_load rules : %s", err)
+	}
+
 	// Hooks using SendChallenge() or on_challenge hooks require the WASM
 	// challenge runtime; mirror what pkg/acquisition/modules/appsec/config.go
 	// does in production. We share a single runtime across tests — building

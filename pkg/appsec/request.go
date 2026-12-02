@@ -39,11 +39,16 @@ type ProtocolErrorKind string
 const (
 	// ProtocolErrorMalformedURI: the request URI could not be parsed as a request target.
 	ProtocolErrorMalformedURI ProtocolErrorKind = "malformed_uri"
+	// ProtocolErrorTooManyArgs: the request has more arguments than SecArgumentsLimit, so coraza
+	// dropped the excess and rules would not see it. Detected during WAF evaluation, after
+	// pre_eval: it is never in ProtocolErrors, allow it unconditionally or on other criteria.
+	ProtocolErrorTooManyArgs ProtocolErrorKind = "too_many_args"
 )
 
 // protocolErrorKinds lists every kind, keyed by the constant name pre_eval hooks use for it.
 var protocolErrorKinds = map[string]ProtocolErrorKind{
 	"ProtocolErrorMalformedURI": ProtocolErrorMalformedURI,
+	"ProtocolErrorTooManyArgs":  ProtocolErrorTooManyArgs,
 }
 
 func (k ProtocolErrorKind) valid() bool {
