@@ -454,13 +454,30 @@ func (w *Source) appsecHandler(rw http.ResponseWriter, r *http.Request) {
 
 	metrics.AppsecReqCounter.With(prometheus.Labels{"source": parsedRequest.RemoteAddrNormalized, "appsec_engine": parsedRequest.AppsecEngine}).Inc()
 
-	w.InChan <- parsedRequest
+	select {
+	case w.InChan <- parsedRequest:
+	case <-w.shutdown:
+		rw.WriteHeader(http.StatusServiceUnavailable)
+		return
+	case <-ctx.Done():
+		rw.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
 
 	/*
 		response is a copy of w.AppSecRuntime.Response that is safe to use.
 		As OutOfBand might still be running, the original one can be modified
 	*/
-	response := <-parsedRequest.ResponseChannel
+	var response appsec.AppsecTempResponse
+	select {
+	case response = <-parsedRequest.ResponseChannel:
+	case <-w.shutdown:
+		rw.WriteHeader(http.StatusServiceUnavailable)
+		return
+	case <-ctx.Done():
+		rw.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
 
 	if response.InBandInterrupt {
 		metrics.AppsecBlockCounter.With(prometheus.Labels{"source": parsedRequest.RemoteAddrNormalized, "appsec_engine": parsedRequest.AppsecEngine}).Inc()
