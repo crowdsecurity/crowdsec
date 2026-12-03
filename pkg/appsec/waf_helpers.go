@@ -89,11 +89,13 @@ func GetOnLoadEnv(w *AppsecRuntimeConfig) map[string]interface{} {
 		"RegisterAPISchemaBodyDecoder": w.RegisterAPISchemaBodyDecoder,
 		"SetMaxBodySize":               w.SetMaxBodySize,
 		"SetBodySizeExceededAction":    w.SetBodySizeExceededAction,
+		"SetBodyDecompression":         w.SetBodyDecompression,
+		"SetArgumentsLimit":            w.SetArgumentsLimit,
 	}
 }
 
 func GetPreEvalEnv(ctx context.Context, w *AppsecRuntimeConfig, state *AppsecRequestState, request *ParsedRequest) map[string]interface{} {
-	return map[string]interface{}{
+	env := map[string]interface{}{
 		"IsInBand":                request.IsInBand,
 		"IsOutBand":               request.IsOutBand,
 		"req":                     request.HTTPRequest,
@@ -126,6 +128,9 @@ func GetPreEvalEnv(ctx context.Context, w *AppsecRuntimeConfig, state *AppsecReq
 		"SetChallengeDifficulty": func(level string) error {
 			return w.SetChallengeDifficultyPerRequest(state, level)
 		},
+		"SetChallengeTitle":       state.ChallengePage.SetTitle,
+		"SetChallengeMeta":        state.ChallengePage.SetMeta,
+		"SetChallengeTemplateVar": state.ChallengePage.SetVar,
 		"GrantChallengeCookie": func(reason string, ttl ...string) error {
 			ttlOverride, err := parseChallengeCookieTTLArg(ttl)
 			if err != nil {
@@ -139,6 +144,8 @@ func GetPreEvalEnv(ctx context.Context, w *AppsecRuntimeConfig, state *AppsecReq
 			return w.ValidateRequestWithSchema(ctx, state, request, ref)
 		},
 		"DisableBodyInspection":  func() error { return w.DisableBodyInspection(state) },
+		"ProtocolErrors":         request.ProtocolErrorKinds(),
+		"AllowProtocolError":     func(kind string) error { return w.AllowProtocolError(state, ProtocolErrorKind(kind)) },
 		"ExemptFromChallenge":    func(reason string) error { return w.ExemptFromChallenge(state, request, reason) },
 		requestCtxVar:            withRequestBinding(withScoreBinding(ctx, w, state), w, state, request),
 		"SetRequestScore":        func(points int, category string) error { return w.SetRequestScore(state, points, category) },
@@ -148,6 +155,13 @@ func GetPreEvalEnv(ctx context.Context, w *AppsecRuntimeConfig, state *AppsecReq
 		"RequestScoreReasons":    func() []string { return state.RequestScore.Reasons() },
 		"RequestScoreDetail":     func() string { return state.RequestScore.String() },
 	}
+
+	// Constants, so hooks write AllowProtocolError(ProtocolErrorMalformedURI) and a typo fails at load time.
+	for name, kind := range protocolErrorKinds {
+		env[name] = string(kind)
+	}
+
+	return env
 }
 
 func GetPostEvalEnv(ctx context.Context, w *AppsecRuntimeConfig, state *AppsecRequestState, request *ParsedRequest) map[string]interface{} {
@@ -162,6 +176,9 @@ func GetPostEvalEnv(ctx context.Context, w *AppsecRuntimeConfig, state *AppsecRe
 		"SetChallengeDifficulty": func(level string) error {
 			return w.SetChallengeDifficultyPerRequest(state, level)
 		},
+		"SetChallengeTitle":       state.ChallengePage.SetTitle,
+		"SetChallengeMeta":        state.ChallengePage.SetMeta,
+		"SetChallengeTemplateVar": state.ChallengePage.SetVar,
 		"GrantChallengeCookie": func(reason string, ttl ...string) error {
 			ttlOverride, err := parseChallengeCookieTTLArg(ttl)
 			if err != nil {
@@ -207,6 +224,9 @@ func GetOnChallengeEnv(ctx context.Context, w *AppsecRuntimeConfig, state *Appse
 		"SetChallengeDifficulty": func(level string) error {
 			return w.SetChallengeDifficultyPerRequest(state, level)
 		},
+		"SetChallengeTitle":       state.ChallengePage.SetTitle,
+		"SetChallengeMeta":        state.ChallengePage.SetMeta,
+		"SetChallengeTemplateVar": state.ChallengePage.SetVar,
 
 		// EvaluateMismatches: aggregate fingerprint mismatch report. First
 		// call per request computes the report, caches it on state, and

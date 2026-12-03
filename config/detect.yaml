@@ -32,6 +32,8 @@ detect:
   apache2-file-httpd:
     when:
       - Systemd.UnitInstalled("httpd.service") or len(Path.Glob("/var/log/httpd/*.log")) > 0
+      # on recent deb-based systems, httpd.service is an alias of apache2.service
+      - not Systemd.UnitInstalled("apache2.service")
       # a direct way to detect distribution family (usually not necessary)
       # - Host.PlatformFamily in ['rhel', 'fedora', 'suse']
     hub_spec:
