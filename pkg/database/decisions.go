@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"entgo.io/ent/dialect/sql"
@@ -183,10 +184,54 @@ func longestDecisionForScopeTypeValue(filter map[string][]string) func(*sql.Sele
 		if excludeSimulated {
 			predicates = append(predicates, sql.EQ(t.C(decision.FieldSimulated), false))
 		}
+		predicates = append(predicates, dedupFilterPredicates(t, filter)...)
 
 		query := sql.SelectExpr(sql.Expr("1")).From(t).Where(sql.And(predicates...))
 		s.Where(sql.NotExists(query))
 	}
+}
+
+// dedupFilterPredicates applies the origin and scenario filters to the dedup
+// subquery: the longest decision must be picked among the decisions the caller
+// asked for, otherwise a filtered-out longer decision (eg. from CAPI) hides the
+// matching one and the bouncer receives nothing for that value.
+func dedupFilterPredicates(t *sql.SelectTable, filter map[string][]string) []*sql.Predicate {
+	var predicates []*sql.Predicate
+
+	if v, ok := filter["origins"]; ok {
+		origins := strings.Split(v[0], ",")
+		args := make([]any, len(origins))
+		for i, origin := range origins {
+			args[i] = origin
+		}
+
+		predicates = append(predicates, sql.In(t.C(decision.FieldOrigin), args...))
+	}
+
+	if v, ok := filter["scenarios_containing"]; ok {
+		predicates = append(predicates, scenarioPredicate(t, v[0], true))
+	}
+
+	if v, ok := filter["scenarios_not_containing"]; ok {
+		predicates = append(predicates, scenarioPredicate(t, v[0], false))
+	}
+
+	return predicates
+}
+
+func scenarioPredicate(t *sql.SelectTable, value string, contains bool) *sql.Predicate {
+	words := strings.Split(value, ",")
+	predicates := make([]*sql.Predicate, len(words))
+
+	for i, word := range words {
+		predicates[i] = sql.ContainsFold(t.C(decision.FieldScenario), word)
+	}
+
+	if contains {
+		return sql.Or(predicates...)
+	}
+
+	return sql.Not(sql.Or(predicates...))
 }
 
 func (c *Client) QueryExpiredDecisionsSinceWithFilters(ctx context.Context, now time.Time, since *time.Time, filter map[string][]string) ([]*ent.Decision, error) {
