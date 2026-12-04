@@ -1,10 +1,17 @@
 package apiserver
 
 import (
+	"bufio"
 	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"sort"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -716,4 +723,185 @@ func nilIfEmpty(s []string) []string {
 	}
 
 	return s
+}
+
+type cancelOnSubstringWriter struct {
+	http.ResponseWriter
+
+	needle string
+	cancel context.CancelFunc
+	once   sync.Once
+}
+
+func (w *cancelOnSubstringWriter) Write(b []byte) (int, error) {
+	n, err := w.ResponseWriter.Write(b)
+	if strings.Contains(string(b[:n]), w.needle) {
+		w.once.Do(w.cancel)
+	}
+
+	return n, err
+}
+
+func (w *cancelOnSubstringWriter) WriteString(s string) (int, error) {
+	n, err := io.WriteString(w.ResponseWriter, s)
+	if strings.Contains(s[:n], w.needle) {
+		w.once.Do(w.cancel)
+	}
+
+	return n, err
+}
+
+func (w *cancelOnSubstringWriter) Flush() {
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+func (w *cancelOnSubstringWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	if h, ok := w.ResponseWriter.(http.Hijacker); ok {
+		return h.Hijack()
+	}
+
+	return nil, nil, errors.New("hijack not supported")
+}
+
+func TestStreamDecisionDBError(t *testing.T) {
+	t.Run("pre-header query failure returns 500", func(t *testing.T) {
+		for _, query := range []string{"?startup=true&dedup=false&scopes=ip,range", ""} {
+			t.Run("query="+query, func(t *testing.T) {
+				ctx := t.Context()
+				lapi := SetupLAPITest(t, ctx)
+
+				seedOne(t, ctx, lapi, "198.51.100.10", "lists", "test/db-err", types.Ip, "ban")
+
+				// Establish an initial pull state so we can verify a failed pull does not advance it.
+				w := lapi.RecordResponse(t, ctx, http.MethodGet, "/v1/decisions/stream?startup=true", emptyBody, APIKEY)
+				_, code := readDecisionsStreamResp(t, w)
+				require.Equal(t, http.StatusOK, code)
+
+				bouncerBefore, err := lapi.DBClient.Ent.Bouncer.Get(ctx, 1)
+				require.NoError(t, err)
+
+				// Break the decision query after LatestDecisionID() succeeds, matching #4691.
+				typ, _, err := lapi.DBConfig.ConnectionDialect()
+				require.NoError(t, err)
+				dsn, err := lapi.DBConfig.ConnectionString()
+				require.NoError(t, err)
+				sqlDB, err := sql.Open(typ, dsn)
+				require.NoError(t, err)
+				t.Cleanup(func() { _ = sqlDB.Close() })
+
+				_, err = sqlDB.ExecContext(ctx, "ALTER TABLE decisions RENAME COLUMN until TO until_broken")
+				require.NoError(t, err)
+
+				w = lapi.RecordResponse(t, ctx, http.MethodGet, "/v1/decisions/stream"+query, emptyBody, APIKEY)
+				require.Equal(t, http.StatusInternalServerError, w.Code)
+
+				errResp, _ := readDecisionsErrorResp(t, w)
+				require.Contains(t, errResp["message"], "unable to query")
+
+				bouncerAfter, err := lapi.DBClient.Ent.Bouncer.Get(ctx, 1)
+				require.NoError(t, err)
+				require.Equal(t, bouncerBefore.StreamCursor, bouncerAfter.StreamCursor)
+				require.Equal(t, bouncerBefore.LastPull, bouncerAfter.LastPull)
+			})
+		}
+	})
+
+	midStreamCases := []struct {
+		name     string
+		pageSize int
+		needle   string
+	}{
+		{
+			name:     "mid-stream active page failure aborts response",
+			pageSize: 1,
+			needle:   `"1.0.0.1"`,
+		},
+		{
+			name:     "mid-stream expired query failure aborts response",
+			pageSize: 10,
+			needle:   `"deleted"`,
+		},
+	}
+
+	for _, tc := range midStreamCases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+
+			config := LoadTestConfig(t)
+			config.API.Server.DecisionsStream = &csconfig.DecisionsStreamCfg{PageSize: tc.pageSize}
+
+			logger, _ := logtest.NewNullLogger()
+			apiServer, err := NewServer(ctx, config.API.Server, logger.WithFields(nil))
+			require.NoError(t, err)
+			require.NoError(t, apiServer.InitController())
+
+			router, err := apiServer.Router()
+			require.NoError(t, err)
+
+			apiKey, dbClient := CreateTestBouncer(t, ctx, config.API.Server.DbConfig)
+			lapi := LAPI{router: router, bouncerKey: apiKey, DBConfig: config.API.Server.DbConfig, DBClient: dbClient}
+
+			seedOne(t, ctx, lapi, "1.0.0.1", "lists", "test/midstream", types.Ip, "ban")
+			seedOne(t, ctx, lapi, "1.0.0.2", "lists", "test/midstream", types.Ip, "ban")
+
+			// Establish a known bouncer cursor before injecting mid-stream errors.
+			w := lapi.RecordResponse(t, ctx, http.MethodGet, "/v1/decisions/stream?startup=true", emptyBody, APIKEY)
+			_, code := readDecisionsStreamResp(t, w)
+			require.Equal(t, http.StatusOK, code)
+
+			seedOne(t, ctx, lapi, "1.0.0.3", "lists", "test/midstream", types.Ip, "ban")
+			seedOne(t, ctx, lapi, "1.0.0.4", "lists", "test/midstream", types.Ip, "ban")
+
+			bouncerBefore, err := dbClient.Ent.Bouncer.Get(ctx, 1)
+			require.NoError(t, err)
+
+			handler := http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
+				reqCtx, cancel := context.WithCancel(req.Context())
+				defer cancel()
+
+				wrapped := &cancelOnSubstringWriter{
+					ResponseWriter: rw,
+					needle:         tc.needle,
+					cancel:         cancel,
+				}
+				router.ServeHTTP(wrapped, req.WithContext(reqCtx))
+			})
+
+			// 1. Over real HTTP/1.1 TCP, the aborted stream must fail to read/decode as complete JSON.
+			srv := httptest.NewServer(handler)
+			t.Cleanup(srv.Close)
+
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/v1/decisions/stream?startup=true", http.NoBody)
+			require.NoError(t, err)
+			req.Header.Set("X-Api-Key", apiKey)
+
+			resp, err := srv.Client().Do(req)
+			require.NoError(t, err)
+			defer resp.Body.Close()
+
+			body, readErr := io.ReadAll(resp.Body)
+			var decoded map[string][]*models.Decision
+			jsonErr := json.Unmarshal(body, &decoded)
+			require.True(t, readErr != nil || jsonErr != nil,
+				"aborted stream must not deliver a valid complete JSON snapshot (readErr=%v, jsonErr=%v, body=%s)", readErr, jsonErr, string(body))
+
+			// 2. Even without http.Hijacker (e.g., ResponseRecorder / HTTP/2), the body must remain incomplete JSON.
+			rec := httptest.NewRecorder()
+			recReq, err := http.NewRequestWithContext(ctx, http.MethodGet, "/v1/decisions/stream?startup=true", http.NoBody)
+			require.NoError(t, err)
+			recReq.Header.Set("X-Api-Key", apiKey)
+			recReq.RemoteAddr = "127.0.0.1:1234"
+			handler.ServeHTTP(rec, recReq)
+
+			err = json.Unmarshal(rec.Body.Bytes(), &decoded)
+			require.Error(t, err, "non-hijacked aborted stream must not close valid JSON (body=%s)", rec.Body.String())
+
+			bouncerAfter, err := dbClient.Ent.Bouncer.Get(ctx, 1)
+			require.NoError(t, err)
+			require.Equal(t, bouncerBefore.StreamCursor, bouncerAfter.StreamCursor)
+			require.Equal(t, bouncerBefore.LastPull, bouncerAfter.LastPull)
+		})
+	}
 }
