@@ -136,12 +136,12 @@ func TestAcceptLanguageMismatch(t *testing.T) {
 				req.Header.Set("Accept-Language", tc.header)
 			}
 
-			assert.Equal(t, tc.want, fp.AcceptLanguageMismatch(hookreq.New(req)))
+			require.Equal(t, tc.want, fp.AcceptLanguageMismatch(hookreq.New(req)))
 		})
 	}
 
 	var nilFP *FingerprintData
-	assert.False(t, nilFP.AcceptLanguageMismatch(nil))
+	require.False(t, nilFP.AcceptLanguageMismatch(nil))
 }
 
 func TestTimezoneCountryMismatch(t *testing.T) {
@@ -222,15 +222,15 @@ func TestComputeMismatchReport_AndroidOnLinuxSample(t *testing.T) {
 	// inconsistent_etsl, platform_mismatch.
 	report := fp.ComputeMismatchReport(hookreq.New(req), "FR")
 
-	assert.Equal(t, []string{
+	require.Equal(t, []string{
 		ReasonCDP,
 		ReasonPlatformMismatch,
 		ReasonInconsistentEtsl,
 		ReasonUAMobile,
 	}, report.Reasons())
-	assert.Equal(t, 3, report.High())
-	assert.Equal(t, 1, report.Medium(), "ua_mobile is medium severity")
-	assert.Equal(t, 0, report.Low())
+	require.Equal(t, 3, report.High())
+	require.Equal(t, 1, report.Medium(), "ua_mobile is medium severity")
+	require.Equal(t, 0, report.Low())
 }
 
 func TestComputeMismatchReport_BaselineConsistent(t *testing.T) {
@@ -259,7 +259,7 @@ func TestComputeMismatchReport_BaselineConsistent(t *testing.T) {
 	req.Header.Set("Accept-Language", "en-US,en;q=0.9")
 
 	report := fp.ComputeMismatchReport(hookreq.New(req), "FR")
-	assert.True(t, report.Empty())
+	require.True(t, report.Empty())
 }
 
 func TestComputeMismatchReport_AcceptLanguageOnly(t *testing.T) {
@@ -286,10 +286,10 @@ func TestComputeMismatchReport_AcceptLanguageOnly(t *testing.T) {
 	req.Header.Set("Accept-Language", "zh-CN,zh;q=0.9")
 
 	report := fp.ComputeMismatchReport(hookreq.New(req), "FR")
-	assert.Equal(t, []string{ReasonAcceptLanguage}, report.Reasons())
-	assert.Equal(t, 0, report.High())
-	assert.Equal(t, 1, report.Medium())
-	assert.Equal(t, 0, report.Low())
+	require.Equal(t, []string{ReasonAcceptLanguage}, report.Reasons())
+	require.Equal(t, 0, report.High())
+	require.Equal(t, 1, report.Medium())
+	require.Equal(t, 0, report.Low())
 }
 
 func TestComputeMismatchReport_TimezoneCountryOnly(t *testing.T) {
@@ -317,10 +317,10 @@ func TestComputeMismatchReport_TimezoneCountryOnly(t *testing.T) {
 
 	// Europe/Paris but client IP geolocated in the US.
 	report := fp.ComputeMismatchReport(hookreq.New(req), "US")
-	assert.Equal(t, []string{ReasonTimezoneCountry}, report.Reasons())
-	assert.Equal(t, 0, report.High())
-	assert.Equal(t, 0, report.Medium())
-	assert.Equal(t, 1, report.Low())
+	require.Equal(t, []string{ReasonTimezoneCountry}, report.Reasons())
+	require.Equal(t, 0, report.High())
+	require.Equal(t, 0, report.Medium())
+	require.Equal(t, 1, report.Low())
 }
 
 func TestComputeMismatchReport_NilFingerprint(t *testing.T) {

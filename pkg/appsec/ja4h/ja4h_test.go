@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/crowdsecurity/crowdsec/pkg/appsec/hookreq"
 )
 
@@ -80,9 +82,7 @@ func TestJA4H_A(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			result := jA4H_a(hookreq.New(tt.request()))
-			if result != tt.expectedResult {
-				t.Errorf("expected %s, got %s", tt.expectedResult, result)
-			}
+			require.Equal(t, tt.expectedResult, result)
 		})
 	}
 }
@@ -141,9 +141,7 @@ func TestJA4H_B(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			result := jA4H_b(hookreq.New(tt.request()))
-			if result != tt.expectedResult {
-				t.Errorf("expected %s, got %s", tt.expectedResult, result)
-			}
+			require.Equal(t, tt.expectedResult, result)
 		})
 	}
 }
@@ -202,9 +200,7 @@ func TestJA4H_C(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			result := jA4H_c(tt.cookies())
-			if result != tt.expectedResult {
-				t.Errorf("expected %s, got %s", tt.expectedResult, result)
-			}
+			require.Equal(t, tt.expectedResult, result)
 		})
 	}
 }
@@ -263,9 +259,7 @@ func TestJA4H_D(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			result := jA4H_d(tt.cookies())
-			if result != tt.expectedResult {
-				t.Errorf("expected %s, got %s", tt.expectedResult, result)
-			}
+			require.Equal(t, tt.expectedResult, result)
 		})
 	}
 }
@@ -310,9 +304,7 @@ func TestJA4H(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			hash := JA4H(hookreq.New(test.req()))
-			if hash != test.expectedHash {
-				t.Errorf("expected %s, got %s", test.expectedHash, hash)
-			}
+			require.Equal(t, test.expectedHash, hash)
 		})
 	}
 

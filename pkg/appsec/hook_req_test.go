@@ -8,7 +8,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/crowdsecurity/crowdsec/pkg/appsec/challenge"
-	"github.com/crowdsecurity/crowdsec/pkg/appsec/hookreq"
 )
 
 var reqStages = []hookStage{hookPreEval, hookPostEval, hookOnMatch, hookOnChallenge, hookOnChallengeSubmit}
@@ -27,7 +26,7 @@ func newHookTestRequest(t *testing.T) *ParsedRequest {
 	httpReq.Header.Set("X-Custom", "foo")
 	httpReq.AddCookie(&http.Cookie{Name: "session", Value: "abc"})
 
-	return &ParsedRequest{HTTPRequest: httpReq, HookRequest: hookreq.New(httpReq)}
+	return &ParsedRequest{HTTPRequest: httpReq}
 }
 
 // The members of `req` that hook authors (and the hub) rely on.
@@ -48,6 +47,8 @@ func TestHookReqSurface(t *testing.T) {
 		{`req.Header.Get("X-Custom")`, "foo"},
 		{`req.Header["X-Custom"][0]`, "foo"},
 		{`req.Cookie("session").Value`, "abc"},
+		{`req.Cookie("missing") == nil`, true},
+		{`req.Cookie("missing")?.Value ?? "none"`, "none"},
 		{`len(req.Cookies())`, 1},
 		{`req.Cookies()[0].Name`, "session"},
 		{`JA4H(req)`, "po11cr03dede_962b88454c92_3f3af1ecebbd_a47daa9671e7"},

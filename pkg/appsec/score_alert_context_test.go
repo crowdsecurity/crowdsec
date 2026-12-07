@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/crowdsecurity/crowdsec/pkg/alertcontext"
@@ -79,9 +78,9 @@ request_score_categories:
 		require.Empty(t, errs)
 
 		got := contextMap(metas)
-		assert.Equal(t, `["115"]`, got["request_score"])
-		assert.Equal(t, `["fingerprint:cdp=100,utc_timezone=15"]`, got["request_score_reasons"])
-		assert.Equal(t, `["fingerprint=100,utc_timezone=15"]`, got["request_score_categories"])
+		require.Equal(t, `["115"]`, got["request_score"])
+		require.Equal(t, `["fingerprint:cdp=100,utc_timezone=15"]`, got["request_score_reasons"])
+		require.Equal(t, `["fingerprint=100,utc_timezone=15"]`, got["request_score_categories"])
 	})
 
 	t.Run("waf alerts, via match", func(t *testing.T) {
@@ -102,8 +101,8 @@ request_score_categories:
 		require.Empty(t, errs)
 
 		got := contextMap(metas)
-		assert.Equal(t, `["115"]`, got["request_score"])
-		assert.Equal(t, `["fingerprint:cdp=100,utc_timezone=15"]`, got["request_score_reasons"])
-		assert.Equal(t, `["fingerprint=100,utc_timezone=15"]`, got["request_score_categories"])
+		require.Equal(t, `["115"]`, got["request_score"])
+		require.Equal(t, `["fingerprint:cdp=100,utc_timezone=15"]`, got["request_score_reasons"])
+		require.Equal(t, `["fingerprint=100,utc_timezone=15"]`, got["request_score_categories"])
 	})
 }

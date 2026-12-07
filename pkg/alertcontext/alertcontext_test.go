@@ -394,8 +394,8 @@ func TestAppsecEventToContext(t *testing.T) {
 		// run
 
 		metas, errors := AppsecEventToContext(test.match, hookreq.New(test.req))
-		assert.Len(t, errors, test.expectedErrLen)
-		assert.ElementsMatch(t, test.expectedResult, metas)
+		require.Len(t, errors, test.expectedErrLen)
+		require.ElementsMatch(t, test.expectedResult, metas)
 	}
 }
 
@@ -465,8 +465,8 @@ func TestEvalAlertContextRules(t *testing.T) {
 			}
 
 			errs := EvalAlertContextRules(test.event, &test.match, hookreq.New(test.req), contextDict)
-			assert.Len(t, errs, test.expectedErrLen)
-			assert.Equal(t, test.expectedResult, contextDict)
+			require.Len(t, errs, test.expectedErrLen)
+			require.Equal(t, test.expectedResult, contextDict)
 		})
 	}
 }

@@ -89,8 +89,7 @@ type ParsedRequest struct {
 	AppsecEngine         string                  `json:"appsec_engine,omitempty"`
 	RemoteAddrNormalized string                  `json:"normalized_remote_addr,omitempty"`
 	HTTPRequest          *http.Request           `json:"-"`
-	// HookRequest is HTTPRequest as exposed to expr hooks (`req`).
-	HookRequest *hookreq.Request `json:"-"`
+	hookRequest          *hookreq.Request
 	// BodyTruncated is true when the body was larger than the configured limit and was truncated (partial mode).
 	BodyTruncated bool `json:"body_truncated,omitempty"`
 	// BodySizeExceeded is true when the body exceeded the configured limit and the action is drop.
@@ -110,6 +109,16 @@ func (r *ParsedRequest) ProtocolErrorKinds() []string {
 	}
 
 	return kinds
+}
+
+// HookRequest is HTTPRequest as exposed to expr (`req`). Built on first use;
+// not synchronized, a request is only handled by one goroutine at a time.
+func (r *ParsedRequest) HookRequest() *hookreq.Request {
+	if r.hookRequest == nil {
+		r.hookRequest = hookreq.New(r.HTTPRequest)
+	}
+
+	return r.hookRequest
 }
 
 type ReqDumpFilter struct {
@@ -667,6 +676,5 @@ func NewParsedRequestFromRequest(r *http.Request, logger *log.Entry, bodySetting
 		ResponseChannel:      make(chan AppsecTempResponse),
 		RemoteAddrNormalized: normalizeRemoteAddr(r.RemoteAddr),
 		HTTPRequest:          originalHTTPRequest,
-		HookRequest:          hookreq.New(originalHTTPRequest),
 	}, nil
 }
