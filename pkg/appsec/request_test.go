@@ -600,3 +600,48 @@ func TestNewParsedRequestFromRequestRemoteAddr(t *testing.T) {
 		})
 	}
 }
+
+func TestNewParsedRequestFromRequestMalformedURI(t *testing.T) {
+	logger := log.WithField("test", "malformed-uri")
+
+	tests := []struct {
+		name          string
+		uri           string
+		wantMalformed bool
+		wantPath      string
+		wantArgs      map[string][]string
+	}{
+		{name: "well-formed", uri: "/a%20b?x=%41", wantPath: "/a b", wantArgs: map[string][]string{"x": {"A"}}},
+		{name: "semicolon in query is not malformed", uri: "/?a=1;b=2", wantPath: "/", wantArgs: map[string][]string{"a": {"1;b=2"}}},
+		{name: "bad escape in path", uri: "/%zz?x=1", wantMalformed: true, wantPath: "/%zz", wantArgs: map[string][]string{"x": {"1"}}},
+		{name: "bad escape in query is kept literally", uri: "/?x=%zz", wantPath: "/", wantArgs: map[string][]string{"x": {"%zz"}}},
+		{name: "truncated escape in query is kept literally", uri: "/?x=50%", wantPath: "/", wantArgs: map[string][]string{"x": {"50%"}}},
+		{name: "control character", uri: "/a\x7fb", wantMalformed: true, wantPath: "/a\x7fb", wantArgs: map[string][]string{}},
+		{name: "double slash is a path, not a host", uri: "//evil.com/a", wantPath: "//evil.com/a", wantArgs: map[string][]string{}},
+		{name: "hash is not a fragment", uri: "/a#frag?x=1", wantPath: "/a#frag", wantArgs: map[string][]string{"x": {"1"}}},
+		{name: "relative path", uri: "foo/bar", wantMalformed: true, wantPath: "foo/bar", wantArgs: map[string][]string{}},
+		{name: "absolute form", uri: "http://foo/as?asd", wantMalformed: true, wantPath: "/as", wantArgs: map[string][]string{"asd": {""}}},
+		{name: "non-http scheme", uri: "javascript:alert(1)", wantMalformed: true, wantPath: "", wantArgs: map[string][]string{}},
+		{name: "opaque URI with query", uri: "foo:bar/as?asd", wantMalformed: true, wantPath: "", wantArgs: map[string][]string{"asd": {""}}},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			r := makeTestRequest(t, nil)
+			r.Header.Set(URIHeaderName, test.uri)
+
+			parsed, err := NewParsedRequestFromRequest(r, logger, BodySettings{})
+			require.NoError(t, err)
+
+			if test.wantMalformed {
+				require.Equal(t, []string{string(ProtocolErrorMalformedURI)}, parsed.ProtocolErrorKinds(), "%+v", parsed.ProtocolErrors)
+				require.NotEmpty(t, parsed.ProtocolErrors[0].Detail)
+			} else {
+				require.Empty(t, parsed.ProtocolErrors)
+			}
+			require.Equal(t, test.uri, parsed.URI)
+			require.Equal(t, test.wantPath, parsed.URL.Path)
+			require.Equal(t, test.wantArgs, map[string][]string(parsed.Args))
+		})
+	}
+}

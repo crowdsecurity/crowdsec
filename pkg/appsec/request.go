@@ -32,6 +32,42 @@ const (
 	TransactionIDHeaderName = "X-Crowdsec-Appsec-Transaction-Id"
 )
 
+// ProtocolErrorKind identifies a class of HTTP protocol violation. The values are what operators
+// pass to AllowProtocolError, so they must never change.
+type ProtocolErrorKind string
+
+const (
+	// ProtocolErrorMalformedURI: the request URI could not be parsed as a request target.
+	ProtocolErrorMalformedURI ProtocolErrorKind = "malformed_uri"
+	// ProtocolErrorTooManyArgs: the request has more arguments than SecArgumentsLimit, so coraza
+	// dropped the excess and rules would not see it. Detected during WAF evaluation, after
+	// pre_eval: it is never in ProtocolErrors, allow it unconditionally or on other criteria.
+	ProtocolErrorTooManyArgs ProtocolErrorKind = "too_many_args"
+)
+
+// protocolErrorKinds lists every kind, keyed by the constant name pre_eval hooks use for it.
+var protocolErrorKinds = map[string]ProtocolErrorKind{
+	"ProtocolErrorMalformedURI": ProtocolErrorMalformedURI,
+	"ProtocolErrorTooManyArgs":  ProtocolErrorTooManyArgs,
+}
+
+func (k ProtocolErrorKind) valid() bool {
+	for _, known := range protocolErrorKinds {
+		if k == known {
+			return true
+		}
+	}
+
+	return false
+}
+
+// ProtocolError is a violation of the HTTP protocol by the client. The runner drops requests
+// carrying one unless a pre_eval hook allows its kind with AllowProtocolError.
+type ProtocolError struct {
+	Kind   ProtocolErrorKind `json:"kind"`
+	Detail string            `json:"detail,omitempty"`
+}
+
 type ParsedRequest struct {
 	RemoteAddr           string                  `json:"remote_addr,omitempty"`
 	Host                 string                  `json:"host,omitempty"`
@@ -57,6 +93,20 @@ type ParsedRequest struct {
 	// BodySizeExceeded is true when the body exceeded the configured limit and the action is drop.
 	// The body is not populated in this case; a fake interruption will be triggered in the runner.
 	BodySizeExceeded bool `json:"body_size_exceeded,omitempty"`
+	// ProtocolErrors are the client's protocol violations. The runner drops the request unless
+	// pre_eval allowed every kind.
+	ProtocolErrors []ProtocolError `json:"protocol_errors,omitempty"`
+}
+
+// ProtocolErrorKinds returns the kinds of r.ProtocolErrors as plain strings, so hook filters can
+// compare them with string literals.
+func (r *ParsedRequest) ProtocolErrorKinds() []string {
+	kinds := make([]string, 0, len(r.ProtocolErrors))
+	for _, e := range r.ProtocolErrors {
+		kinds = append(kinds, string(e.Kind))
+	}
+
+	return kinds
 }
 
 type ReqDumpFilter struct {
@@ -553,9 +603,23 @@ func NewParsedRequestFromRequest(r *http.Request, logger *log.Entry, bodySetting
 		delete(r.Header, h)
 	}
 
-	parsedURL, err := url.Parse(clientURI)
-	if err != nil {
-		return ParsedRequest{}, fmt.Errorf("unable to parse url '%s': %s", clientURI, err)
+	var protocolErrors []ProtocolError
+
+	// ParseRequestURI, not Parse: the URI is a request target, so "//host/path" is a path and
+	// '#' is not a fragment delimiter. This matches what net/http and coraza do.
+	parsedURL, err := url.ParseRequestURI(clientURI)
+
+	switch {
+	case err != nil:
+		protocolErrors = append(protocolErrors, ProtocolError{Kind: ProtocolErrorMalformedURI, Detail: err.Error()})
+		// Best-effort URL so hooks and events still have something to work with.
+		path, query, _ := strings.Cut(clientURI, "?")
+		parsedURL = &url.URL{Path: path, RawQuery: query}
+	case parsedURL.Scheme != "":
+		protocolErrors = append(protocolErrors, ProtocolError{
+			Kind:   ProtocolErrorMalformedURI,
+			Detail: fmt.Sprintf("unexpected scheme %q", parsedURL.Scheme),
+		})
 	}
 
 	originalHTTPRequest := r.Clone(r.Context())
@@ -594,6 +658,7 @@ func NewParsedRequestFromRequest(r *http.Request, logger *log.Entry, bodySetting
 		Body:                 body,
 		BodyTruncated:        bodyTruncated,
 		BodySizeExceeded:     bodySizeExceeded,
+		ProtocolErrors:       protocolErrors,
 		Args:                 exprhelpers.ParseQuery(parsedURL.RawQuery),
 		TransferEncoding:     r.TransferEncoding,
 		ResponseChannel:      make(chan AppsecTempResponse),

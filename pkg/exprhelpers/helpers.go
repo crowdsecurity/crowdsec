@@ -83,19 +83,19 @@ func GetExprOptions(ctx map[string]any) []expr.Option {
 func GeoIPInit(datadir string) error {
 	var err error
 
-	geoIPCityReader, err = geoip2.Open(filepath.Join(datadir, "GeoLite2-City.mmdb"))
+	geoIPCityReader, err = openGeoIP2(filepath.Join(datadir, "GeoLite2-City.mmdb"))
 	if err != nil {
 		log.Errorf("unable to open GeoLite2-City.mmdb : %s", err)
 		return err
 	}
 
-	geoIPASNReader, err = geoip2.Open(filepath.Join(datadir, "GeoLite2-ASN.mmdb"))
+	geoIPASNReader, err = openGeoIP2(filepath.Join(datadir, "GeoLite2-ASN.mmdb"))
 	if err != nil {
 		log.Errorf("unable to open GeoLite2-ASN.mmdb : %s", err)
 		return err
 	}
 
-	geoIPRangeReader, err = maxminddb.Open(filepath.Join(datadir, "GeoLite2-ASN.mmdb"))
+	geoIPRangeReader, err = openMMDB(filepath.Join(datadir, "GeoLite2-ASN.mmdb"))
 	if err != nil {
 		log.Errorf("unable to open GeoLite2-ASN.mmdb : %s", err)
 		return err
