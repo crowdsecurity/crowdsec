@@ -223,6 +223,43 @@ func TestParse(t *testing.T) {
 			"EOL after appname",
 			[]RFC5424Option{},
 		},
+		{
+			"hostname starting with dash is not NILVALUE",
+			`<13>1 2021-05-18T11:58:40.828081+02:42 -mantis sshd 49340 - - blabla`,
+			expected{
+				Timestamp: time.Date(2021, 5, 18, 11, 58, 40, 828081000, time.FixedZone("+0242", 9720)),
+				Hostname:  "-mantis",
+				Tag:       "sshd",
+				PID:       "49340",
+				MsgID:     "",
+				Message:   "blabla",
+				PRI:       13,
+			},
+			"",
+			[]RFC5424Option{},
+		},
+		{
+			"appname, procid and msgid starting with dash",
+			`<13>1 2021-05-18T11:58:40.828081+02:42 mantis -sshd -1 -id - blabla`,
+			expected{
+				Timestamp: time.Date(2021, 5, 18, 11, 58, 40, 828081000, time.FixedZone("+0242", 9720)),
+				Hostname:  "mantis",
+				Tag:       "-sshd",
+				PID:       "-1",
+				MsgID:     "-id",
+				Message:   "blabla",
+				PRI:       13,
+			},
+			"",
+			[]RFC5424Option{},
+		},
+		{
+			"structured data starting with dash but not NILVALUE",
+			`<13>1 2021-05-18T11:58:40.828081+02:42 mantis sshd 49340 - -x blabla`,
+			expected{},
+			"structured data must start with '[' or be '-'",
+			[]RFC5424Option{},
+		},
 	}
 
 	for _, test := range tests {
