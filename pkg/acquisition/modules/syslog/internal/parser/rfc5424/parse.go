@@ -26,6 +26,8 @@ type RFC5424 struct {
 
 const PRI_MAX_LEN = 3
 
+const NIL_VALUE = '-'
+
 var VALID_TIMESTAMPS = []string{
 	time.RFC3339,
 }
@@ -36,7 +38,7 @@ const VALID_TIMESTAMP = time.RFC3339Nano
 // a '-' that is followed by a space, or by the end of the line when
 // eolOK is true. It only looks; it does not move r.position.
 func (r *RFC5424) isNilValue(eolOK bool) bool {
-	if r.buf[r.position] != '-' {
+	if r.buf[r.position] != NIL_VALUE {
 		return false
 	}
 	next := r.position + 1
