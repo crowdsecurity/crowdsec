@@ -166,7 +166,13 @@ func (s *Source) WatchLogGroupForStreams(ctx context.Context, out chan LogStream
 						ExpectMode:                 expectMode,
 						Labels:                     s.Config.Labels,
 					}
-					out <- monitorStream
+					// the stream manager stops on Dying too: don't block on a send it will never receive
+					select {
+					case out <- monitorStream:
+					case <-s.t.Dying():
+						s.logger.Infof("stopping group watch")
+						return nil
+					}
 				}
 			}
 		}
