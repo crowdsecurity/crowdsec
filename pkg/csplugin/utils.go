@@ -92,6 +92,13 @@ func getProcessAttr(username string, groupname string) (*unix.SysProcAttr, error
 	}, nil
 }
 
+// pluginOwnerIsTrusted reports whether a plugin owned by ownerUID can be loaded
+// by a broker running as brokerUID. A plugin owned by root can only be replaced
+// by root, so an unprivileged broker can't tamper with it either.
+func pluginOwnerIsTrusted(ownerUID uint32, brokerUID uint32) bool {
+	return ownerUID == 0 || ownerUID == brokerUID
+}
+
 func pluginIsValid(path string) error {
 	var details fs.FileInfo
 	var err error
@@ -101,18 +108,11 @@ func pluginIsValid(path string) error {
 		return fmt.Errorf("plugin at %s does not exist: %w", path, err)
 	}
 
-	// check if it is owned by current user
-	currentUser, err := user.Current()
-	if err != nil {
-		return fmt.Errorf("while getting current user: %w", err)
-	}
-	currentUID, err := getUID(currentUser.Username)
-	if err != nil {
-		return fmt.Errorf("while looking up the current uid: %w", err)
-	}
+	// check if it is owned by root or by the user running the broker
+	currentUID := uint32(os.Getuid())
 	stat := details.Sys().(*syscall.Stat_t)
-	if stat.Uid != currentUID {
-		return fmt.Errorf("plugin at %s is not owned by user '%s'", path, currentUser.Username)
+	if !pluginOwnerIsTrusted(stat.Uid, currentUID) {
+		return fmt.Errorf("plugin at %s is not owned by root or by the user running crowdsec (uid %d): owner uid is %d", path, currentUID, stat.Uid)
 	}
 
 	mode := details.Mode()
@@ -125,6 +125,9 @@ func pluginIsValid(path string) error {
 	}
 	if (mode & os.ModeSetgid) != 0 {
 		return fmt.Errorf("plugin at %s has setgid permission, which is not allowed", path)
+	}
+	if (mode & os.ModeSetuid) != 0 {
+		return fmt.Errorf("plugin at %s has setuid permission, which is not allowed", path)
 	}
 	return nil
 }
