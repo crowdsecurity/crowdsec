@@ -79,7 +79,7 @@ func TestSourceScopeIsNotSharedBetweenSources(t *testing.T) {
 		leaky.Queue.Add(scopeTestEvent(ip, ""))
 	}
 
-	sources, scope, err := alertFormatSource(leaky, leaky.Queue)
+	sources, _, scope, err := alertFormatSource(leaky, leaky.Queue)
 	require.NoError(t, err)
 	require.Len(t, sources, 3)
 	require.Equal(t, types.Ip, scope)
@@ -89,6 +89,37 @@ func TestSourceScopeIsNotSharedBetweenSources(t *testing.T) {
 
 	require.Equal(t, types.Ip, *sources["5.6.7.8"].Scope)
 	require.Equal(t, types.Ip, *sources["9.10.11.12"].Scope)
+}
+
+// A distributed bucket raises one alert per source: each must carry the events of
+// its own source, not a copy of the whole queue.
+func TestAlertEventsBelongToSource(t *testing.T) {
+	f := scopeTestFactory(t)
+	leaky := &Leaky{Factory: f, logger: f.logger, Queue: pipeline.NewQueue(10), Total_count: 3}
+
+	for _, ip := range []string{"1.2.3.4", "5.6.7.8", "1.2.3.4"} {
+		evt := scopeTestEvent(ip, "")
+		evt.Time = time.Now().UTC()
+		leaky.Queue.Add(evt)
+	}
+
+	runtimeAlert, err := NewAlert(leaky, leaky.Queue)
+	require.NoError(t, err)
+
+	got := map[string][]string{}
+
+	for _, alert := range runtimeAlert.APIAlerts {
+		require.Equal(t, int32(3), *alert.EventsCount)
+
+		for _, evt := range alert.Events {
+			got[*alert.Source.Value] = append(got[*alert.Source.Value], evt.GetMeta("source_ip"))
+		}
+	}
+
+	require.Equal(t, map[string][]string{
+		"1.2.3.4": {"1.2.3.4", "1.2.3.4"},
+		"5.6.7.8": {"5.6.7.8"},
+	}, got)
 }
 
 // NewAlert must not hand the alert pointers into the factory either: the same
