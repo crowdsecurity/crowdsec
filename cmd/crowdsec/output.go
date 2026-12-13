@@ -66,19 +66,14 @@ func dedupAlerts(alerts []pipeline.RuntimeAlert) []*models.Alert {
 			continue
 		}
 
-		events := make(map[string][]*models.Event, len(alert.APIAlerts))
-		for i := range alert.APIAlerts {
-			events[*alert.APIAlerts[i].Source.Value] = alert.APIAlerts[i].Events
-		}
-
 		// if we have more than one source, we need to dedup
 		for k, src := range alert.Sources {
 			log.Tracef("source[%s]", k)
 			refsrc := *alert.Alert // copy
 			refsrc.Source = &src
 
-			if own, ok := events[*src.Value]; ok {
-				refsrc.Events = own
+			if events, ok := alert.SourceEvents[k]; ok {
+				refsrc.Events = events
 			}
 
 			dedupCache = append(dedupCache, &refsrc)

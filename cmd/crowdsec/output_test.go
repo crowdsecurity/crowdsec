@@ -20,19 +20,18 @@ func testOverflow(msg string) pipeline.Event {
 }
 
 func TestDedupAlertsKeepsEventsOfSource(t *testing.T) {
-	overflow := pipeline.RuntimeAlert{Sources: map[string]models.Source{}}
-
-	for _, ip := range []string{"1.2.3.4", "5.6.7.8"} {
-		src := models.Source{Value: &ip}
-		overflow.Sources[ip] = src
-		overflow.APIAlerts = append(overflow.APIAlerts, models.Alert{
-			Source: &src,
-			Events: []*models.Event{{Meta: models.Meta{{Key: "source_ip", Value: ip}}}},
-		})
+	overflow := pipeline.RuntimeAlert{
+		Alert:        &models.Alert{Remediation: true},
+		Sources:      map[string]models.Source{},
+		SourceEvents: map[string][]*models.Event{},
 	}
 
-	overflow.Alert = &overflow.APIAlerts[0]
-	overflow.Alert.Remediation = true
+	for _, ip := range []string{"1.2.3.4", "5.6.7.8"} {
+		event := &models.Event{Meta: models.Meta{{Key: "source_ip", Value: ip}}}
+		overflow.Sources[ip] = models.Source{Value: &ip}
+		overflow.SourceEvents[ip] = []*models.Event{event}
+		overflow.Alert.Events = append(overflow.Alert.Events, event)
+	}
 
 	alerts := dedupAlerts([]pipeline.RuntimeAlert{overflow})
 	require.Len(t, alerts, 2)

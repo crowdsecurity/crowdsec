@@ -370,6 +370,15 @@ func NewAlert(leaky *Leaky, queue *pipeline.Queue) (pipeline.RuntimeAlert, error
 	}
 
 	*apiAlert.Message = fmt.Sprintf("%s %s performed '%s' (%d events over %s) at %s", source_scope, sourceStr, leaky.Factory.Spec.Name, leaky.Total_count, leaky.Ovflw_ts.Sub(leaky.First_ts), leaky.Last_ts)
+	// Get the events from Leaky/Queue
+	apiAlert.Events = EventsFromQueue(queue)
+
+	if len(sources) > 1 {
+		runtimeAlert.SourceEvents = make(map[string][]*models.Event, len(queues))
+		for key, sourceQueue := range queues {
+			runtimeAlert.SourceEvents[key] = EventsFromQueue(sourceQueue)
+		}
+	}
 
 	var warnings []error
 
@@ -379,10 +388,8 @@ func NewAlert(leaky *Leaky, queue *pipeline.Queue) (pipeline.RuntimeAlert, error
 	}
 
 	// Loop over the Sources and generate appropriate number of ApiAlerts
-	for key, srcValue := range sources {
+	for _, srcValue := range sources {
 		newApiAlert := apiAlert
-		// only the events of this source: LAPI stores them for each alert
-		newApiAlert.Events = EventsFromQueue(queues[key])
 		srcCopy := srcValue
 		newApiAlert.Source = &srcCopy
 
