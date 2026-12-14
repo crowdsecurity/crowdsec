@@ -118,6 +118,7 @@ func (s *Source) processRequest(w http.ResponseWriter, r *http.Request, hc *Conf
 
 	// Same leniency as encoding/json: events are forwarded verbatim, not validated.
 	decoder := jsontext.NewDecoder(reader, jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true))
+	traceEnabled := s.logger.Logger.IsLevelEnabled(log.TraceLevel)
 
 	for {
 		message, err := decoder.ReadValue()
@@ -149,7 +150,10 @@ func (s *Source) processRequest(w http.ResponseWriter, r *http.Request, hc *Conf
 			counter.Inc()
 		}
 
-		s.logger.Tracef("line to send: %+v", line)
+		// Guarded because boxing line into Tracef's arguments allocates even when trace is off.
+		if traceEnabled {
+			s.logger.Tracef("line to send: %+v", line)
+		}
 
 		out <- evt
 	}
