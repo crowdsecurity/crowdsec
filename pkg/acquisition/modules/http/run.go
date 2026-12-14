@@ -3,7 +3,7 @@ package httpacquisition
 import (
 	"compress/gzip"
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"io"
@@ -105,12 +105,12 @@ func (s *Source) processRequest(w http.ResponseWriter, r *http.Request, hc *Conf
 		}
 	}
 
-	decoder := json.NewDecoder(reader)
+	// Same leniency as encoding/json: events are forwarded verbatim, not validated.
+	decoder := jsontext.NewDecoder(reader, jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true))
 
 	for {
-		var message json.RawMessage
-
-		if err := decoder.Decode(&message); err != nil {
+		message, err := decoder.ReadValue()
+		if err != nil {
 			if errors.Is(err, io.EOF) {
 				break
 			}
