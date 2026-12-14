@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -23,6 +24,28 @@ import (
 	"github.com/crowdsecurity/crowdsec/pkg/metrics"
 	"github.com/crowdsecurity/crowdsec/pkg/pipeline"
 )
+
+// A gzip.Reader allocates ~45KB of decompression state, too much to pay per request.
+var gzipReaderPool sync.Pool
+
+func getGzipReader(r io.Reader) (*gzip.Reader, error) {
+	gz, ok := gzipReaderPool.Get().(*gzip.Reader)
+	if !ok {
+		return gzip.NewReader(r)
+	}
+
+	if err := gz.Reset(r); err != nil {
+		gzipReaderPool.Put(gz)
+		return nil, err
+	}
+
+	return gz, nil
+}
+
+func putGzipReader(gz *gzip.Reader) {
+	_ = gz.Close()
+	gzipReaderPool.Put(gz)
+}
 
 func authorizeRequest(r *http.Request, hc *Configuration) error {
 	if hc.AuthType == "basic_auth" {
@@ -92,12 +115,12 @@ func (s *Source) processRequest(w http.ResponseWriter, r *http.Request, hc *Conf
 	reader := r.Body
 
 	if r.Header.Get("Content-Encoding") == "gzip" {
-		gz, err := gzip.NewReader(r.Body)
+		gz, err := getGzipReader(r.Body)
 		if err != nil {
 			return rejectBody(w, err)
 		}
 
-		defer gz.Close()
+		defer putGzipReader(gz)
 
 		reader = gz
 		if hc.MaxBodySize != nil {

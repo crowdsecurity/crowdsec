@@ -122,6 +122,35 @@ func TestProcessRequestBody(t *testing.T) {
 	}
 }
 
+// Gzip readers are pooled: a reader whose Reset failed, or that hit a corrupt stream,
+// must still decode the next request correctly.
+func TestProcessRequestGzipReaderReuse(t *testing.T) {
+	s := newTestSource(t, metrics.AcquisitionMetricsLevelNone)
+
+	valid := gzipBytes(t, []byte(`{"n":1}`))
+	truncated := gzipBytes(t, []byte(`{"n":2}`+string(bytes.Repeat([]byte(" "), 4096))+`{"n":3}`))
+	truncated = truncated[:len(truncated)-8]
+
+	steps := []struct {
+		name       string
+		body       []byte
+		wantStatus int
+		wantEvents []string
+	}{
+		{"valid", valid, http.StatusOK, []string{`{"n":1}`}},
+		{"not gzip", []byte(`{"n":9}`), http.StatusBadRequest, nil},
+		{"valid after bad header", gzipBytes(t, []byte(`{"n":4}`)), http.StatusOK, []string{`{"n":4}`}},
+		{"truncated trailer", truncated, http.StatusBadRequest, []string{`{"n":2}`, `{"n":3}`}},
+		{"valid after truncated trailer", gzipBytes(t, []byte(`{"n":5} {"n":6}`)), http.StatusOK, []string{`{"n":5}`, `{"n":6}`}},
+	}
+
+	for _, step := range steps {
+		status, events := postBody(t, s, step.body, true)
+		require.Equal(t, step.wantStatus, status, step.name)
+		require.Equal(t, step.wantEvents, events, step.name)
+	}
+}
+
 func BenchmarkProcessRequest(b *testing.B) {
 	var ndjson bytes.Buffer
 	for i := range 1000 {
