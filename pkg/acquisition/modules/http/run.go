@@ -105,6 +105,17 @@ func (s *Source) processRequest(w http.ResponseWriter, r *http.Request, hc *Conf
 		}
 	}
 
+	var counter prometheus.Counter
+
+	switch s.metricsLevel {
+	case metrics.AcquisitionMetricsLevelAggregated:
+		counter = metrics.HTTPDataSourceLinesRead.With(prometheus.Labels{"path": hc.Path, "src": "", "datasource_type": ModuleName, "acquis_type": hc.Labels["type"]})
+	case metrics.AcquisitionMetricsLevelFull:
+		counter = metrics.HTTPDataSourceLinesRead.With(prometheus.Labels{"path": hc.Path, "src": srcHost, "datasource_type": ModuleName, "acquis_type": hc.Labels["type"]})
+	case metrics.AcquisitionMetricsLevelNone:
+		// No metrics for this level
+	}
+
 	// Same leniency as encoding/json: events are forwarded verbatim, not validated.
 	decoder := jsontext.NewDecoder(reader, jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true))
 
@@ -134,13 +145,8 @@ func (s *Source) processRequest(w http.ResponseWriter, r *http.Request, hc *Conf
 		evt := pipeline.MakeEvent(s.Config.UseTimeMachine, pipeline.LOG, true)
 		evt.Line = line
 
-		switch s.metricsLevel {
-		case metrics.AcquisitionMetricsLevelAggregated:
-			metrics.HTTPDataSourceLinesRead.With(prometheus.Labels{"path": hc.Path, "src": "", "datasource_type": ModuleName, "acquis_type": hc.Labels["type"]}).Inc()
-		case metrics.AcquisitionMetricsLevelFull:
-			metrics.HTTPDataSourceLinesRead.With(prometheus.Labels{"path": hc.Path, "src": srcHost, "datasource_type": ModuleName, "acquis_type": hc.Labels["type"]}).Inc()
-		case metrics.AcquisitionMetricsLevelNone:
-			// No metrics for this level
+		if counter != nil {
+			counter.Inc()
 		}
 
 		s.logger.Tracef("line to send: %+v", line)
