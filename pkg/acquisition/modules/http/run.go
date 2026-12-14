@@ -143,6 +143,10 @@ func (s *Source) processRequest(w http.ResponseWriter, r *http.Request, hc *Conf
 	decoder := jsontext.NewDecoder(reader, jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true))
 	traceEnabled := s.logger.Logger.IsLevelEnabled(log.TraceLevel)
 
+	// Line.Time is only informative for this streaming-only source, and time.Now() is
+	// slow on some VM clock sources, so take it once per request instead of per line.
+	now := time.Now().UTC()
+
 	for {
 		message, err := decoder.ReadValue()
 		if err != nil {
@@ -156,7 +160,7 @@ func (s *Source) processRequest(w http.ResponseWriter, r *http.Request, hc *Conf
 		line := pipeline.Line{
 			Raw:     string(message),
 			Src:     srcHost,
-			Time:    time.Now().UTC(),
+			Time:    now,
 			Labels:  hc.Labels,
 			Process: true,
 			Module:  s.GetName(),
