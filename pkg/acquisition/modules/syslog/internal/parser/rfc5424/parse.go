@@ -34,6 +34,20 @@ var VALID_TIMESTAMPS = []string{
 
 const VALID_TIMESTAMP = time.RFC3339Nano
 
+// isNilValue reports whether the field at r.position is the NILVALUE:
+// a '-' that is followed by a space, or by the end of the line when
+// eolOK is true. It only looks; it does not move r.position.
+func (r *RFC5424) isNilValue(eolOK bool) bool {
+	if r.buf[r.position] != NIL_VALUE {
+		return false
+	}
+	next := r.position + 1
+	if next >= r.len {
+		return eolOK
+	}
+	return r.buf[next] == ' '
+}
+
 func WithStrictHostname() RFC5424Option {
 	return func(r *RFC5424) {
 		r.strictHostname = true
@@ -88,7 +102,7 @@ func (r *RFC5424) parseVersion() error {
 func (r *RFC5424) parseTimestamp() error {
 	timestamp := []byte{}
 
-	if r.buf[r.position] == NIL_VALUE {
+	if r.isNilValue(false) {
 		r.Timestamp = time.Now().UTC().Round(0)
 		r.position += 2
 		return nil
@@ -128,7 +142,7 @@ func (r *RFC5424) parseTimestamp() error {
 }
 
 func (r *RFC5424) parseHostname() error {
-	if r.buf[r.position] == NIL_VALUE {
+	if r.isNilValue(false) {
 		r.Hostname = ""
 		r.position += 2
 		return nil
@@ -157,7 +171,7 @@ func (r *RFC5424) parseHostname() error {
 }
 
 func (r *RFC5424) parseAppName() error {
-	if r.buf[r.position] == NIL_VALUE {
+	if r.isNilValue(false) {
 		r.Tag = ""
 		r.position += 2
 		return nil
@@ -187,7 +201,7 @@ func (r *RFC5424) parseAppName() error {
 }
 
 func (r *RFC5424) parseProcID() error {
-	if r.buf[r.position] == NIL_VALUE {
+	if r.isNilValue(false) {
 		r.PID = ""
 		r.position += 2
 		return nil
@@ -217,7 +231,7 @@ func (r *RFC5424) parseProcID() error {
 }
 
 func (r *RFC5424) parseMsgID() error {
-	if r.buf[r.position] == NIL_VALUE {
+	if r.isNilValue(false) {
 		r.MsgID = ""
 		r.position += 2
 		return nil
@@ -248,7 +262,7 @@ func (r *RFC5424) parseMsgID() error {
 
 func (r *RFC5424) parseStructuredData() error {
 	done := false
-	if r.buf[r.position] == NIL_VALUE {
+	if r.isNilValue(true) {
 		r.position += 2
 		return nil
 	}
