@@ -302,6 +302,9 @@ func (s *Source) TailLogStream(ctx context.Context, cfg *LogStreamTailConfig, ou
 					NextToken:     startFrom,   // if set, StartFromHead is ignored by AWS
 					StartFromHead: aws.Bool(true),
 				},
+				// GetLogEvents returns the same forward token when there is nothing new: without
+				// this the paginator never ends and the stream is polled in a busy loop.
+				func(o *cloudwatchlogs.GetLogEventsPaginatorOptions) { o.StopOnDuplicateToken = true },
 				)
 			for p.HasMorePages() {
 				page, err := p.NextPage(ctx)
