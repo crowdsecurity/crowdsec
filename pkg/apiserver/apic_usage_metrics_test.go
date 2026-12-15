@@ -403,3 +403,67 @@ func TestUsageMetricsBatchRefused(t *testing.T) {
 		})
 	}
 }
+
+func TestAPICSendUsageMetrics(t *testing.T) {
+	ctx := t.Context()
+
+	httpmock.Activate()
+	defer httpmock.DeactivateAndReset()
+
+	tests := []struct {
+		name string
+		// done after the startup push; nil: nothing changes
+		change   func(*apic)
+		wantPush bool
+	}{
+		{"nothing changes", nil, false},
+		{"a machine is added", func(api *apic) { addMachine(t, ctx, api, "new") }, true},
+		{"a bouncer is added", func(api *apic) { addBouncer(t, ctx, api, "new") }, false},
+		{"the instance is enrolled", func(api *apic) {
+			api.tokenMu.Lock()
+			api.enrolled = true
+			api.tokenMu.Unlock()
+		}, true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			api := getAPIC(t, ctx)
+			mockCAPI(t, api, http.StatusOK)
+			addMachine(t, ctx, api, "lp1")
+
+			// only the triggers can send before the regular schedule
+			api.usageMetricsIntervalFirst = time.Hour
+			api.usageMetricsInterval = time.Hour
+			api.usageMetricsCheckInterval = 10 * time.Millisecond
+
+			httpmock.ZeroCallCounters()
+
+			calls := func() int { return httpmock.GetCallCountInfo()["POST "+usageMetricsURL] }
+
+			api.metricsTomb.Go(func() error {
+				api.SendUsageMetrics(ctx)
+				return nil
+			})
+
+			defer func() {
+				api.metricsTomb.Kill(nil)
+				require.NoError(t, api.metricsTomb.Wait())
+			}()
+
+			require.Eventually(t, func() bool { return calls() == 1 }, time.Second, 5*time.Millisecond,
+				"usage metrics are sent at startup")
+
+			if tc.change != nil {
+				tc.change(api)
+			}
+
+			if tc.wantPush {
+				require.Eventually(t, func() bool { return calls() == 2 }, time.Second, 5*time.Millisecond)
+				return
+			}
+
+			require.Never(t, func() bool { return calls() > 1 }, 100*time.Millisecond, 5*time.Millisecond)
+		})
+	}
+}

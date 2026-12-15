@@ -49,6 +49,7 @@ const (
 	metricsDeltaUnenrolled    = time.Hour
 	usageMetricsInterval      = time.Minute * 30
 	usageMetricsIntervalDelta = time.Minute * 15
+	usageMetricsCheckInterval = time.Second * 20
 
 	signalsBatchSize = 200
 	// the CAPI answers 413 above 6MiB, measured on the uncompressed json body
@@ -69,6 +70,7 @@ type apic struct {
 	metricsIntervalFirst      time.Duration
 	usageMetricsInterval      time.Duration
 	usageMetricsIntervalFirst time.Duration
+	usageMetricsCheckInterval time.Duration // how often to look for a change worth an immediate send
 	usageMetricsBatchBytes    int
 	dbClient                  *database.Client
 	apiClient                 *apiclient.ApiClient
@@ -232,6 +234,7 @@ func NewAPIC(ctx context.Context, config *csconfig.OnlineApiClientCfg, dbClient 
 		metricsIntervalFirst:      randomDuration(metricsIntervalDefault, metricsIntervalDelta),
 		usageMetricsInterval:      usageMetricsInterval,
 		usageMetricsIntervalFirst: randomDuration(usageMetricsInterval, usageMetricsIntervalDelta),
+		usageMetricsCheckInterval: usageMetricsCheckInterval,
 		usageMetricsBatchBytes:    usageMetricsBatchBytes,
 		isPulling:                 make(chan bool, 1),
 		whitelists:                apicWhitelist,

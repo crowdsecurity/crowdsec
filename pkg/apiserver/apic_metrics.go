@@ -563,26 +563,73 @@ func (a *apic) SendMetrics(ctx context.Context, stop chan bool) {
 	}
 }
 
+// SendUsageMetrics pushes the usage metrics to CAPI until metricsTomb dies.
+//
+// They are sent at start, then at the randomized usageMetricsIntervalFirst, then at regular
+// usageMetricsInterval. A change in the list of machines, or an enrollment, triggers an
+// immediate send, so that the console doesn't wait a full interval to show it.
 func (a *apic) SendUsageMetrics(ctx context.Context) {
-	firstRun := true
+	// intervals must always be > 0
+	intervals := []time.Duration{time.Millisecond, a.usageMetricsIntervalFirst, a.usageMetricsInterval}
 
-	log.Debugf("Start sending usage metrics to CrowdSec Central API (interval: %s once, then %s)", a.usageMetricsIntervalFirst, a.usageMetricsInterval)
-	ticker := time.NewTicker(a.usageMetricsIntervalFirst)
+	log.Infof("Start sending usage metrics to CrowdSec Central API (interval: %s once, then %s)",
+		intervals[1].Round(time.Second), intervals[2])
+
+	count := -1
+	nextInterval := func() time.Duration {
+		if count < len(intervals)-1 {
+			count++
+		}
+
+		return intervals[count]
+	}
+
+	machineIDs := []string{}
+
+	reloadMachineIDs := func() {
+		ids, err := a.fetchMachineIDs(ctx)
+		if err != nil {
+			log.Debugf("unable to get machines (%s), will retry", err)
+			return
+		}
+
+		machineIDs = ids
+	}
+
+	reloadMachineIDs()
+
+	wasEnrolled, _ := a.enrollment()
+
+	checkTicker := time.NewTicker(a.usageMetricsCheckInterval)
+	defer checkTicker.Stop()
+
+	ticker := time.NewTicker(nextInterval())
+	defer ticker.Stop()
 
 	for {
 		select {
 		case <-a.metricsTomb.Dying():
-			// The normal metrics routine also kills push/pull tombs, does that make sense ?
-			ticker.Stop()
 			return
-		case <-ticker.C:
-			if firstRun {
-				firstRun = false
+		case <-checkTicker.C:
+			oldIDs := machineIDs
 
-				ticker.Reset(a.usageMetricsInterval)
+			reloadMachineIDs()
+
+			if !slices.Equal(oldIDs, machineIDs) {
+				log.Infof("capi usage metrics: machines changed, immediate send")
+				ticker.Reset(time.Millisecond)
 			}
 
+			if enrolled, _ := a.enrollment(); enrolled && !wasEnrolled {
+				wasEnrolled = true
+
+				log.Infof("capi usage metrics: instance is enrolled, immediate send")
+				ticker.Reset(time.Millisecond)
+			}
+		case <-ticker.C:
+			ticker.Stop()
 			a.pushUsageMetrics(ctx)
+			ticker.Reset(nextInterval())
 		}
 	}
 }
