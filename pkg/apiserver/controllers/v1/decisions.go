@@ -158,7 +158,8 @@ func (c *Controller) DeleteDecisions(gctx *gin.Context) {
 // writeDecisions streams the decisions returned by query into the array the caller has already
 // opened, paginating by id from startID. A startup resync passes 0, a stream delta passes the
 // bouncer cursor: both are the same query, they only differ in where they start.
-func writeDecisions(gctx *gin.Context, now time.Time, filters map[string][]string, startID int, limit int, query func(context.Context, time.Time, map[string][]string) ([]*ent.Decision, error)) error {
+// If onStart is non-nil, it runs once after the first query succeeds and before any item is written.
+func writeDecisions(gctx *gin.Context, now time.Time, filters map[string][]string, startID int, limit int, query func(context.Context, time.Time, map[string][]string) ([]*ent.Decision, error), onStart func()) error {
 	needComma := false
 	lastId := startID
 
@@ -182,6 +183,11 @@ func writeDecisions(gctx *gin.Context, now time.Time, filters map[string][]strin
 		data, err := query(ctx, now, filters)
 		if err != nil {
 			return err
+		}
+
+		if onStart != nil {
+			onStart()
+			onStart = nil
 		}
 
 		for _, d := range data {
@@ -225,17 +231,36 @@ func writeDecisions(gctx *gin.Context, now time.Time, filters map[string][]strin
 	return nil
 }
 
+// abortStream terminates an already-started chunked response without closing the JSON object
+// so clients reject the incomplete payload instead of treating a partial failure as valid.
+func abortStream(gctx *gin.Context) {
+	gctx.Writer.Flush()
+
+	if conn, _, err := gctx.Writer.Hijack(); err == nil {
+		if closeErr := conn.Close(); closeErr != nil {
+			log.Debugf("failed closing aborted stream connection: %v", closeErr)
+		}
+	}
+}
+
 func (c *Controller) streamDecisions(gctx *gin.Context, bouncerInfo *ent.Bouncer, now time.Time, filters map[string][]string, cursor int, startup bool) error {
-	gctx.Writer.Header().Set("Content-Type", "application/json")
-	gctx.Writer.Header().Set("Transfer-Encoding", "chunked")
-	gctx.Writer.WriteHeader(http.StatusOK)
-	gctx.Writer.WriteString(`{"new": [`) // No need to check for errors, the doc says it always returns nil
+	headerSent := false
+	startResponse := func() {
+		gctx.Writer.Header().Set("Content-Type", "application/json")
+		gctx.Writer.Header().Set("Transfer-Encoding", "chunked")
+		gctx.Writer.WriteHeader(http.StatusOK)
+		gctx.Writer.WriteString(`{"new": [`) // No need to check for errors, the doc says it always returns nil
+		headerSent = true
+	}
 
 	// Active decisions. A startup resync is this same query with a zero cursor.
-	if err := writeDecisions(gctx, now, filters, cursor, c.DecisionsStreamPageSize, c.DBClient.QueryAllDecisionsWithFilters); err != nil {
+	if err := writeDecisions(gctx, now, filters, cursor, c.DecisionsStreamPageSize, c.DBClient.QueryAllDecisionsWithFilters, startResponse); err != nil {
 		log.Errorf("failed sending new decisions: %v", err)
-		gctx.Writer.WriteString(`], "deleted": []}`)
-		gctx.Writer.Flush()
+		if !headerSent {
+			c.HandleDBErrors(gctx, err)
+		} else {
+			abortStream(gctx)
+		}
 
 		return err
 	}
@@ -259,10 +284,9 @@ func (c *Controller) streamDecisions(gctx *gin.Context, bouncerInfo *ent.Bouncer
 		}
 	}
 
-	if err := writeDecisions(gctx, now, filters, 0, c.DecisionsStreamPageSize, expired); err != nil {
+	if err := writeDecisions(gctx, now, filters, 0, c.DecisionsStreamPageSize, expired, nil); err != nil {
 		log.Errorf("failed sending expired decisions: %v", err)
-		gctx.Writer.WriteString(`]}`)
-		gctx.Writer.Flush()
+		abortStream(gctx)
 
 		return err
 	}
