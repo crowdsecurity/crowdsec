@@ -18,6 +18,7 @@ import (
 	"github.com/google/uuid"
 	log "github.com/sirupsen/logrus"
 
+	"github.com/crowdsecurity/crowdsec/pkg/appsec/hookreq"
 	"github.com/crowdsecurity/crowdsec/pkg/exprhelpers"
 )
 
@@ -88,6 +89,7 @@ type ParsedRequest struct {
 	AppsecEngine         string                  `json:"appsec_engine,omitempty"`
 	RemoteAddrNormalized string                  `json:"normalized_remote_addr,omitempty"`
 	HTTPRequest          *http.Request           `json:"-"`
+	hookRequest          *hookreq.Request
 	// BodyTruncated is true when the body was larger than the configured limit and was truncated (partial mode).
 	BodyTruncated bool `json:"body_truncated,omitempty"`
 	// BodySizeExceeded is true when the body exceeded the configured limit and the action is drop.
@@ -107,6 +109,16 @@ func (r *ParsedRequest) ProtocolErrorKinds() []string {
 	}
 
 	return kinds
+}
+
+// HookRequest is HTTPRequest as exposed to expr (`req`). Built on first use;
+// not synchronized, a request is only handled by one goroutine at a time.
+func (r *ParsedRequest) HookRequest() *hookreq.Request {
+	if r.hookRequest == nil {
+		r.hookRequest = hookreq.New(r.HTTPRequest)
+	}
+
+	return r.hookRequest
 }
 
 type ReqDumpFilter struct {
