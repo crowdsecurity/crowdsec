@@ -161,6 +161,8 @@ type RuntimeAlert struct {
 	Alert       *models.Alert            `json:"Alert,omitempty"       yaml:"Alert,omitempty"` // this one is a pointer to APIAlerts[0] for convenience.
 	// APIAlerts will be populated at the end when there is more than one source
 	APIAlerts []models.Alert `json:"APIAlerts,omitempty" yaml:"APIAlerts,omitempty"`
+	// SourceEvents holds the events of each source when there is more than one
+	SourceEvents map[string][]*models.Event `json:"-" yaml:"-"`
 }
 
 func (r RuntimeAlert) GetSources() []string {

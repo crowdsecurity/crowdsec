@@ -19,6 +19,30 @@ func testOverflow(msg string) pipeline.Event {
 	}
 }
 
+func TestDedupAlertsKeepsEventsOfSource(t *testing.T) {
+	overflow := pipeline.RuntimeAlert{
+		Alert:        &models.Alert{Remediation: true},
+		Sources:      map[string]models.Source{},
+		SourceEvents: map[string][]*models.Event{},
+	}
+
+	for _, ip := range []string{"1.2.3.4", "5.6.7.8"} {
+		event := &models.Event{Meta: models.Meta{{Key: "source_ip", Value: ip}}}
+		overflow.Sources[ip] = models.Source{Value: &ip}
+		overflow.SourceEvents[ip] = []*models.Event{event}
+		overflow.Alert.Events = append(overflow.Alert.Events, event)
+	}
+
+	alerts := dedupAlerts([]pipeline.RuntimeAlert{overflow})
+	require.Len(t, alerts, 2)
+
+	for _, alert := range alerts {
+		require.True(t, alert.Remediation)
+		require.Len(t, alert.Events, 1)
+		require.Equal(t, *alert.Source.Value, alert.Events[0].GetMeta("source_ip"))
+	}
+}
+
 // Fails if the output loop is not reading: before #4600 a slow postoverflow
 // parser blocked this send, backpressuring the engine up to the appsec responses.
 func send(t *testing.T, overflow chan pipeline.Event, evt pipeline.Event) {

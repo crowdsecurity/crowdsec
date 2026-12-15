@@ -71,6 +71,11 @@ func dedupAlerts(alerts []pipeline.RuntimeAlert) []*models.Alert {
 			log.Tracef("source[%s]", k)
 			refsrc := *alert.Alert // copy
 			refsrc.Source = &src
+
+			if events, ok := alert.SourceEvents[k]; ok {
+				refsrc.Events = events
+			}
+
 			dedupCache = append(dedupCache, &refsrc)
 		}
 	}

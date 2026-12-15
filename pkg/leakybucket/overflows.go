@@ -262,11 +262,12 @@ func EventsFromQueue(queue *pipeline.Queue) []*models.Event {
 	return events
 }
 
-// alertFormatSource iterates over the queue to collect sources
-func alertFormatSource(leaky *Leaky, queue *pipeline.Queue) (map[string]models.Source, string, error) {
+// alertFormatSource iterates over the queue to collect sources, and the events of each one
+func alertFormatSource(leaky *Leaky, queue *pipeline.Queue) (map[string]models.Source, map[string]*pipeline.Queue, string, error) {
 	var source_type string
 
 	sources := make(map[string]models.Source)
+	queues := make(map[string]*pipeline.Queue)
 
 	log.Debugf("Formatting (%s) - scope Info : scope_type:%s / scope_filter:%s", leaky.Factory.Spec.Name, leaky.Factory.Spec.ScopeType.Scope, leaky.Factory.Spec.ScopeType.Filter)
 
@@ -274,7 +275,7 @@ func alertFormatSource(leaky *Leaky, queue *pipeline.Queue) (map[string]models.S
 	for idx := range qEvents {
 		srcs, err := SourceFromEvent(qEvents[idx], leaky)
 		if err != nil {
-			return nil, "", fmt.Errorf("while extracting scope from bucket %s: %w", leaky.Factory.Spec.Name, err)
+			return nil, nil, "", fmt.Errorf("while extracting scope from bucket %s: %w", leaky.Factory.Spec.Name, err)
 		}
 
 		for key, src := range srcs {
@@ -283,15 +284,21 @@ func alertFormatSource(leaky *Leaky, queue *pipeline.Queue) (map[string]models.S
 			}
 
 			if *src.Scope != source_type {
-				return nil, "",
+				return nil, nil, "",
 					fmt.Errorf("event has multiple source types : %s != %s", *src.Scope, source_type)
 			}
 
 			sources[key] = src
+
+			if queues[key] == nil {
+				queues[key] = pipeline.NewQueue(-1)
+			}
+
+			queues[key].Add(qEvents[idx])
 		}
 	}
 
-	return sources, source_type, nil
+	return sources, queues, source_type, nil
 }
 
 // NewAlert will generate a RuntimeAlert and its APIAlert(s) from a bucket that overflowed
@@ -345,7 +352,7 @@ func NewAlert(leaky *Leaky, queue *pipeline.Queue) (pipeline.RuntimeAlert, error
 	runtimeAlert.Mapkey = leaky.Mapkey
 
 	// Get the sources from Leaky/Queue
-	sources, source_scope, err := alertFormatSource(leaky, queue)
+	sources, queues, source_scope, err := alertFormatSource(leaky, queue)
 	if err != nil {
 		return runtimeAlert, fmt.Errorf("unable to collect sources from bucket: %w", err)
 	}
@@ -365,6 +372,13 @@ func NewAlert(leaky *Leaky, queue *pipeline.Queue) (pipeline.RuntimeAlert, error
 	*apiAlert.Message = fmt.Sprintf("%s %s performed '%s' (%d events over %s) at %s", source_scope, sourceStr, leaky.Factory.Spec.Name, leaky.Total_count, leaky.Ovflw_ts.Sub(leaky.First_ts), leaky.Last_ts)
 	// Get the events from Leaky/Queue
 	apiAlert.Events = EventsFromQueue(queue)
+
+	if len(sources) > 1 {
+		runtimeAlert.SourceEvents = make(map[string][]*models.Event, len(queues))
+		for key, sourceQueue := range queues {
+			runtimeAlert.SourceEvents[key] = EventsFromQueue(sourceQueue)
+		}
+	}
 
 	var warnings []error
 
