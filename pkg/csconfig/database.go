@@ -179,11 +179,37 @@ func (d *DatabaseCfg) ConnectionString() (string, error) {
 		}
 
 		if d.SSLClientCert != "" && d.SSLClientKey != "" {
-			cert, err := tls.LoadX509KeyPair(d.SSLClientCert, d.SSLClientKey)
+			certFile, err := filepath.Abs(d.SSLClientCert)
 			if err != nil {
+				return "", fmt.Errorf("failed to resolve client cert path %s: %w", d.SSLClientCert, err)
+			}
+
+			keyFile, err := filepath.Abs(d.SSLClientKey)
+			if err != nil {
+				return "", fmt.Errorf("failed to resolve client key path %s: %w", d.SSLClientKey, err)
+			}
+
+			// Check the pair now so a broken configuration fails at startup
+			// instead of on the first handshake.
+			if _, err := tls.LoadX509KeyPair(certFile, keyFile); err != nil {
 				return "", fmt.Errorf("failed to load client cert/key pair: %w", err)
 			}
-			tlsConfig.Certificates = []tls.Certificate{cert}
+
+			// The driver resolves the registered tls.Config once, when the DSN is
+			// parsed, so a static Certificates slice pins the client certificate for
+			// the lifetime of the connection pool. A certificate that is renewed on
+			// disk is then rejected until the process restarts. Re-reading the pair
+			// for every handshake lets short-lived certificates rotate in place.
+			// This mirrors what the pgx driver already does for sslcert/sslkey.
+			tlsConfig.GetClientCertificate = func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
+				cert, err := tls.LoadX509KeyPair(certFile, keyFile)
+				if err != nil {
+					return nil, fmt.Errorf("failed to load client cert/key pair: %w", err)
+				}
+
+				return &cert, nil
+			}
+
 			params.Set("tls", "custom")
 		}
 
