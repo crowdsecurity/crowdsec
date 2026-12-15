@@ -22,6 +22,7 @@ import (
 	"github.com/crowdsecurity/crowdsec/pkg/database/ent"
 	"github.com/crowdsecurity/crowdsec/pkg/database/ent/machine"
 	"github.com/crowdsecurity/crowdsec/pkg/database/ent/metric"
+	"github.com/crowdsecurity/crowdsec/pkg/database/ent/schema"
 	"github.com/crowdsecurity/crowdsec/pkg/models"
 )
 
@@ -549,7 +550,7 @@ func TestAPICPushUsageMetricsAllSources(t *testing.T) {
 		},
 		{
 			name: "the last batch takes what fits, the rest follows",
-			// a machine envelope is ~220 bytes, a row ~150: room for the row and two envelopes
+			// a machine envelope is ~200 bytes, a row ~150: room for the row and two envelopes
 			budget: 600,
 			setup: func(api *apic) {
 				for _, name := range []string{"lp1", "lp2", "lp3", "lp4"} {
@@ -589,7 +590,7 @@ func TestAPICPushUsageMetricsAllSources(t *testing.T) {
 			},
 			wantLPs:      map[string]int{"lp1": 0, "lp2": 0, "lp3": 0, "lp4": 0, "lp5": 0},
 			wantRCs:      map[string]int{"rc1": 0, "rc2": 0},
-			wantRequests: 4,
+			wantRequests: 3,
 			wantFirstLPs: []string{"lp1", "lp2"},
 		},
 	}
@@ -638,6 +639,75 @@ func TestAPICPushUsageMetricsAllSources(t *testing.T) {
 
 			require.Equal(t, tc.wantLPs, gotLPs)
 			require.Equal(t, tc.wantRCs, gotRCs)
+		})
+	}
+}
+
+func TestAPICPushUsageMetricsHubItems(t *testing.T) {
+	ctx := t.Context()
+
+	httpmock.Activate()
+	defer httpmock.DeactivateAndReset()
+
+	setHubState := func(api *apic, version string) {
+		api.dbClient.Ent.Machine.Update().Where(machine.MachineIdEQ("lp1")).SetHubstate(map[string][]schema.ItemState{
+			"parsers": {{Name: "crowdsecurity/sshd-logs", Status: "official", Version: version}},
+		}).ExecX(ctx)
+	}
+
+	tests := []struct {
+		name string
+		// CAPI answer to the first push
+		firstStatus int
+		// done between the two pushes
+		between func(*apic)
+		wantHub bool
+	}{
+		{"unchanged", http.StatusOK, nil, false},
+		{"changed", http.StatusOK, func(api *apic) { setHubState(api, "0.2") }, true},
+		{"refresh period over", http.StatusOK, func(api *apic) {
+			sent := api.hubStates["lp1"]
+			sent.at = sent.at.Add(-hubStateRefresh)
+			api.hubStates["lp1"] = sent
+		}, true},
+		{"first push refused", http.StatusUnsupportedMediaType, nil, true},
+		{"first push failed", http.StatusInternalServerError, nil, true},
+		{"log processor deleted and added again", http.StatusOK, func(api *apic) {
+			api.dbClient.Ent.Machine.Delete().ExecX(ctx)
+			api.pushUsageMetrics(ctx)
+			addMachine(t, ctx, api, "lp1")
+			setHubState(api, "0.1")
+		}, true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			api := getAPIC(t, ctx)
+			addMachine(t, ctx, api, "lp1")
+			setHubState(api, "0.1")
+
+			sent := mockCAPI(t, api, tc.firstStatus)
+			api.pushUsageMetrics(ctx)
+			require.NotNil(t, (*sent)[0].LogProcessors[0].HubItems, "the first push carries the hub state")
+
+			if tc.between != nil {
+				tc.between(api)
+			}
+
+			sent = mockCAPI(t, api, http.StatusOK)
+			api.pushUsageMetrics(ctx)
+
+			require.Len(t, *sent, 1)
+			require.Len(t, (*sent)[0].LogProcessors, 1)
+
+			lp := (*sent)[0].LogProcessors[0]
+			if !tc.wantHub {
+				require.Nil(t, lp.HubItems)
+				return
+			}
+
+			require.NotNil(t, lp.HubItems)
+			require.NotEmpty(t, lp.HubItems["parsers"])
 		})
 	}
 }

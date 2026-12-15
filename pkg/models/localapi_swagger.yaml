@@ -1164,6 +1164,7 @@ definitions:
       - properties:
           hub_items:
             $ref: '#/definitions/HubItems'
+            description: omitted by the LAPI when unchanged since its last push accepted by the CAPI
           datasources:
             type: object
             description: Number of datasources per type
@@ -1184,7 +1185,6 @@ definitions:
               type: string
             description: features enabled on the log processor (log_processor, waf, bot_detection), plus those of the LAPI it runs with in the same process (lapi, capi, papi)
         required:
-          - hub_items
           - datasources
   LapiMetrics:
     title: LapiMetrics

@@ -71,6 +71,7 @@ type apic struct {
 	usageMetricsIntervalFirst time.Duration
 	usageMetricsCheckInterval time.Duration // how often to look for a change worth an immediate send
 	usageMetricsBatchBytes    int
+	hubStates                 map[string]sentHubState // by log processor, only used by the usage metrics routine
 	dbClient                  *database.Client
 	apiClient                 *apiclient.ApiClient
 	AlertsAddChan             chan []*models.Alert

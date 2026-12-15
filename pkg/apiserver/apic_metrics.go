@@ -2,6 +2,7 @@ package apiserver
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"maps"
 	"net/http"
@@ -33,7 +34,46 @@ const (
 
 	// past that, the console has nothing useful left to do with a snapshot
 	usageMetricsMaxAge = 24 * time.Hour
+
+	// past that, an unchanged hub state is sent again, in case the CAPI lost it
+	hubStateRefresh = 24 * time.Hour
 )
+
+// sentHubState is the hub state of a log processor last accepted by the CAPI.
+type sentHubState struct {
+	hash [sha256.Size]byte
+	at   time.Time
+}
+
+func hubStateHash(items models.HubItems) [sha256.Size]byte {
+	// map keys are sorted: the same state always hashes the same
+	serialized, _ := json.Marshal(items)
+	return sha256.Sum256(serialized)
+}
+
+// lpEnvelope is lpBaseMetrics without the hub state when the CAPI already has it: it is tens of
+// kilobytes per log processor, and rarely changes.
+func (a *apic) lpEnvelope(lp *ent.Machine) *models.LogProcessorsMetrics {
+	met := lpBaseMetrics(lp)
+
+	sent, ok := a.hubStates[met.Name]
+	if ok && time.Since(sent.at) < hubStateRefresh && sent.hash == hubStateHash(met.HubItems) {
+		met.HubItems = nil
+	}
+
+	return met
+}
+
+// rememberHubStates records the hub states the CAPI accepted.
+func (a *apic) rememberHubStates(lps []*models.LogProcessorsMetrics) {
+	now := time.Now()
+
+	for _, lp := range lps {
+		if lp.HubItems != nil {
+			a.hubStates[lp.Name] = sentHubState{hash: hubStateHash(lp.HubItems), at: now}
+		}
+	}
+}
 
 type dbPayload struct {
 	Metrics []*models.DetailedMetrics `json:"metrics"`
@@ -226,7 +266,7 @@ readLoop:
 
 				met, ok := lpMetrics[row.GeneratedBy]
 				if !ok {
-					met = lpBaseMetrics(lp)
+					met = a.lpEnvelope(lp)
 					lpMetrics[row.GeneratedBy] = met
 					size += envelopeSize(met)
 				}
@@ -337,7 +377,7 @@ func (a *apic) fillUsageMetricsBatch(batch *usageMetricsBatch, unsentLPs map[str
 	}
 
 	for _, name := range slices.Sorted(maps.Keys(unsentLPs)) {
-		met := lpBaseMetrics(unsentLPs[name])
+		met := a.lpEnvelope(unsentLPs[name])
 		if !fits(met) {
 			return
 		}
@@ -384,6 +424,16 @@ func (a *apic) pushUsageMetrics(ctx context.Context) {
 		lps[machine.MachineId] = machine
 	}
 
+	if a.hubStates == nil {
+		a.hubStates = make(map[string]sentHubState)
+	}
+
+	// forget the log processors that are gone
+	maps.DeleteFunc(a.hubStates, func(name string, _ sentHubState) bool {
+		_, ok := lps[name]
+		return !ok
+	})
+
 	rcs := make(map[string]*ent.Bouncer, len(bouncers))
 	for _, bouncer := range bouncers {
 		rcs[bouncer.Name] = bouncer
@@ -425,6 +475,7 @@ func (a *apic) pushUsageMetrics(ctx context.Context) {
 			return false
 		case usageMetricsAccepted:
 			sent += len(batch.ids)
+			a.rememberHubStates(batch.metrics.LogProcessors)
 		case usageMetricsDropped:
 		}
 
