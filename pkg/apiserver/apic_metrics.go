@@ -46,6 +46,14 @@ type usageMetricsBatch struct {
 	ids []int
 	// cursor for the next batch
 	lastID int
+	// bytes counted against the budget
+	size int
+	// no rows were left behind it
+	drained bool
+}
+
+func (b *usageMetricsBatch) empty() bool {
+	return len(b.ids) == 0 && len(b.metrics.LogProcessors) == 0 && len(b.metrics.RemediationComponents) == 0
 }
 
 func newUsageMetricsBatch(lps map[string]*models.LogProcessorsMetrics, rcs map[string]*models.RemediationComponentsMetrics, ids []int, lastID int) *usageMetricsBatch {
@@ -177,6 +185,7 @@ func (a *apic) nextUsageMetricsBatch(ctx context.Context, afterID int, lps map[s
 		rcMetrics = make(map[string]*models.RemediationComponentsMetrics)
 		ids       []int
 		size      int
+		drained   bool
 	)
 
 	lastID := afterID
@@ -241,6 +250,7 @@ readLoop:
 		}
 
 		if len(rows) < limit {
+			drained = true
 			break
 		}
 	}
@@ -249,7 +259,11 @@ readLoop:
 		return nil, nil
 	}
 
-	return newUsageMetricsBatch(lpMetrics, rcMetrics, ids, lastID), nil
+	batch := newUsageMetricsBatch(lpMetrics, rcMetrics, ids, lastID)
+	batch.size = size
+	batch.drained = drained
+
+	return batch, nil
 }
 
 // usageMetricsBatchRefused reports whether the CAPI turned us down over the body itself, in which
@@ -308,7 +322,43 @@ func (a *apic) sendUsageMetricsBatch(ctx context.Context, batch *usageMetricsBat
 	return result
 }
 
-// pushUsageMetrics drains the pending usage metrics, one bounded batch per request.
+// fillUsageMetricsBatch adds the sources not sent yet, without metrics, to the room left in
+// batch, and forgets them. An empty batch takes one even if it is over budget on its own.
+func (a *apic) fillUsageMetricsBatch(batch *usageMetricsBatch, unsentLPs map[string]*ent.Machine, unsentRCs map[string]*ent.Bouncer) {
+	fits := func(met any) bool {
+		n := envelopeSize(met)
+		if !batch.empty() && batch.size+n > a.usageMetricsBatchBytes {
+			return false
+		}
+
+		batch.size += n
+
+		return true
+	}
+
+	for _, name := range slices.Sorted(maps.Keys(unsentLPs)) {
+		met := lpBaseMetrics(unsentLPs[name])
+		if !fits(met) {
+			return
+		}
+
+		batch.metrics.LogProcessors = append(batch.metrics.LogProcessors, met)
+		delete(unsentLPs, name)
+	}
+
+	for _, name := range slices.Sorted(maps.Keys(unsentRCs)) {
+		met := rcBaseMetrics(unsentRCs[name])
+		if !fits(met) {
+			return
+		}
+
+		batch.metrics.RemediationComponents = append(batch.metrics.RemediationComponents, met)
+		delete(unsentRCs, name)
+	}
+}
+
+// pushUsageMetrics drains the pending usage metrics, one bounded batch per request, and reports
+// every log processor and remediation component, so the console sees those without metrics too.
 func (a *apic) pushUsageMetrics(ctx context.Context) {
 	dropped, err := a.dbClient.MarkStaleUsageMetricsAsSent(ctx, time.Now().UTC().Add(-usageMetricsMaxAge))
 	if err != nil {
@@ -343,34 +393,28 @@ func (a *apic) pushUsageMetrics(ctx context.Context) {
 	afterID := 0
 	sent := 0
 
+	// every source goes out once per push, with its metrics or without
+	unsentLPs := maps.Clone(lps)
+	unsentRCs := maps.Clone(rcs)
+
 	// report progress even when the drain stops halfway
 	defer func() {
 		log.Infof("Sent %d usage metrics", sent)
 	}()
 
-	for {
+	stopping := func() bool {
 		select {
 		case <-ctx.Done():
-			return
+			return true
 		case <-a.metricsTomb.Dying():
-			return
+			return true
 		default:
+			return false
 		}
+	}
 
-		batch, err := a.nextUsageMetricsBatch(ctx, afterID, lps, rcs)
-		if err != nil {
-			log.Errorf("unable to get usage metrics: %s", err)
-			return
-		}
-
-		if batch == nil {
-			if lapi == nil {
-				break
-			}
-
-			batch = newUsageMetricsBatch(nil, nil, nil, afterID)
-		}
-
+	// false when the rest must wait for the next run
+	send := func(batch *usageMetricsBatch) bool {
 		if lapi != nil {
 			batch.metrics.Lapi = lapi
 			lapi = nil
@@ -378,13 +422,57 @@ func (a *apic) pushUsageMetrics(ctx context.Context) {
 
 		switch a.sendUsageMetricsBatch(ctx, batch) {
 		case usageMetricsRetryLater:
-			return
+			return false
 		case usageMetricsAccepted:
 			sent += len(batch.ids)
 		case usageMetricsDropped:
 		}
 
 		afterID = batch.lastID
+
+		return true
+	}
+
+	for !stopping() {
+		batch, err := a.nextUsageMetricsBatch(ctx, afterID, lps, rcs)
+		if err != nil {
+			log.Errorf("unable to get usage metrics: %s", err)
+			return
+		}
+
+		if batch == nil {
+			break
+		}
+
+		for _, lp := range batch.metrics.LogProcessors {
+			delete(unsentLPs, lp.Name)
+		}
+
+		for _, rc := range batch.metrics.RemediationComponents {
+			delete(unsentRCs, rc.Name)
+		}
+
+		if batch.drained {
+			a.fillUsageMetricsBatch(batch, unsentLPs, unsentRCs)
+		}
+
+		if !send(batch) {
+			return
+		}
+	}
+
+	// what the last batch had no room for, or everything when nothing was pending
+	for !stopping() {
+		batch := newUsageMetricsBatch(nil, nil, nil, afterID)
+		a.fillUsageMetricsBatch(batch, unsentLPs, unsentRCs)
+
+		if batch.empty() && lapi == nil {
+			return
+		}
+
+		if !send(batch) {
+			return
+		}
 	}
 }
 

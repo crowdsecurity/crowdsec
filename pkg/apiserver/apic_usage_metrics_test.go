@@ -515,3 +515,129 @@ func TestNewAPICUsageMetricsIntervals(t *testing.T) {
 		})
 	}
 }
+
+func TestAPICPushUsageMetricsAllSources(t *testing.T) {
+	ctx := t.Context()
+
+	httpmock.Activate()
+	defer httpmock.DeactivateAndReset()
+
+	tests := []struct {
+		name   string
+		budget int
+		setup  func(*apic)
+		// windows reported per source, each source must be reported exactly once
+		wantLPs      map[string]int
+		wantRCs      map[string]int
+		wantRequests int
+		// log processors in the first request
+		wantFirstLPs []string
+	}{
+		{
+			name:   "sources without metrics ride along with the metrics",
+			budget: usageMetricsBatchBytes,
+			setup: func(api *apic) {
+				addMachine(t, ctx, api, "lp1")
+				addMachine(t, ctx, api, "lp2")
+				addBouncer(t, ctx, api, "rc1")
+				addMetrics(t, ctx, api, metric.GeneratedTypeLP, "lp1", time.Now().UTC(), usageMetricsPayload("a", 128))
+			},
+			wantLPs:      map[string]int{"lp1": 1, "lp2": 0},
+			wantRCs:      map[string]int{"rc1": 0},
+			wantRequests: 1,
+			wantFirstLPs: []string{"lp1", "lp2"},
+		},
+		{
+			name: "the last batch takes what fits, the rest follows",
+			// a machine envelope is ~220 bytes, a row ~150: room for the row and two envelopes
+			budget: 600,
+			setup: func(api *apic) {
+				for _, name := range []string{"lp1", "lp2", "lp3", "lp4"} {
+					addMachine(t, ctx, api, name)
+				}
+
+				addMetrics(t, ctx, api, metric.GeneratedTypeLP, "lp3", time.Now().UTC(), usageMetricsPayload("a", 64))
+			},
+			wantLPs:      map[string]int{"lp1": 0, "lp2": 0, "lp3": 1, "lp4": 0},
+			wantRCs:      map[string]int{},
+			wantRequests: 2,
+			wantFirstLPs: []string{"lp3", "lp1"},
+		},
+		{
+			name:   "nothing pending at all",
+			budget: usageMetricsBatchBytes,
+			setup: func(api *apic) {
+				addMachine(t, ctx, api, "lp1")
+				addBouncer(t, ctx, api, "rc1")
+			},
+			wantLPs:      map[string]int{"lp1": 0},
+			wantRCs:      map[string]int{"rc1": 0},
+			wantRequests: 1,
+			wantFirstLPs: []string{"lp1"},
+		},
+		{
+			name: "sources over the budget go out in several requests",
+			// two machine envelopes per request
+			budget: 500,
+			setup: func(api *apic) {
+				for _, name := range []string{"lp1", "lp2", "lp3", "lp4", "lp5"} {
+					addMachine(t, ctx, api, name)
+				}
+
+				addBouncer(t, ctx, api, "rc1")
+				addBouncer(t, ctx, api, "rc2")
+			},
+			wantLPs:      map[string]int{"lp1": 0, "lp2": 0, "lp3": 0, "lp4": 0, "lp5": 0},
+			wantRCs:      map[string]int{"rc1": 0, "rc2": 0},
+			wantRequests: 4,
+			wantFirstLPs: []string{"lp1", "lp2"},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			api := getAPIC(t, ctx)
+			sent := mockCAPI(t, api, http.StatusOK)
+
+			tc.setup(api)
+
+			api.usageMetricsBatchBytes = tc.budget
+
+			api.pushUsageMetrics(ctx)
+
+			require.Len(t, *sent, tc.wantRequests)
+			require.NotNil(t, (*sent)[0].Lapi)
+
+			firstLPs := []string{}
+			for _, lp := range (*sent)[0].LogProcessors {
+				firstLPs = append(firstLPs, lp.Name)
+			}
+
+			require.Equal(t, tc.wantFirstLPs, firstLPs)
+
+			gotLPs := map[string]int{}
+			gotRCs := map[string]int{}
+
+			for i, met := range *sent {
+				if i > 0 {
+					require.Nil(t, met.Lapi, "the lapi block is sent once")
+				}
+
+				for _, lp := range met.LogProcessors {
+					require.NotContains(t, gotLPs, lp.Name, "reported twice")
+					require.NotNil(t, lp.Metrics, "an empty list, not null")
+					gotLPs[lp.Name] = len(lp.Metrics)
+				}
+
+				for _, rc := range met.RemediationComponents {
+					require.NotContains(t, gotRCs, rc.Name, "reported twice")
+					require.NotNil(t, rc.Metrics, "an empty list, not null")
+					gotRCs[rc.Name] = len(rc.Metrics)
+				}
+			}
+
+			require.Equal(t, tc.wantLPs, gotLPs)
+			require.Equal(t, tc.wantRCs, gotRCs)
+		})
+	}
+}
