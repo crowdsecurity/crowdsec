@@ -11,7 +11,6 @@ import (
 
 	log "github.com/sirupsen/logrus"
 
-	"github.com/crowdsecurity/go-cs-lib/ptr"
 	"github.com/crowdsecurity/go-cs-lib/version"
 
 	"github.com/crowdsecurity/crowdsec/pkg/database/ent"
@@ -159,11 +158,10 @@ func (a *apic) lapiMetrics() *models.LapiMetrics {
 	}
 	ret.Version = new(version.String())
 	ret.FeatureFlags = fflag.Crowdsec.GetEnabledFeatures()
-	// sent with the usage metrics, which don't follow the legacy metrics interval
 	ret.Metrics = []*models.DetailedMetrics{{
 		Meta: &models.MetricsMeta{
 			UtcNowTimestamp:   new(time.Now().UTC().Unix()),
-			WindowSizeSeconds: new(int64(metricsIntervalDefault.Seconds())),
+			WindowSizeSeconds: new(int64(a.usageMetricsInterval.Seconds())),
 		},
 		Items: make([]*models.MetricsDetailItem, 0),
 	}}
@@ -390,51 +388,6 @@ func (a *apic) pushUsageMetrics(ctx context.Context) {
 	}
 }
 
-func (a *apic) GetMetrics(ctx context.Context) (*models.Metrics, error) {
-	machines, err := a.dbClient.ListMachines(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	machinesInfo := make([]*models.MetricsAgentInfo, len(machines))
-
-	for i, machine := range machines {
-		machinesInfo[i] = &models.MetricsAgentInfo{
-			Version:    machine.Version,
-			Name:       machine.MachineId,
-			LastUpdate: machine.UpdatedAt.Format(time.RFC3339),
-			LastPush:   ptr.OrEmpty(machine.LastPush).Format(time.RFC3339),
-		}
-	}
-
-	bouncers, err := a.dbClient.ListBouncers(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	bouncersInfo := make([]*models.MetricsBouncerInfo, len(bouncers))
-
-	for i, bouncer := range bouncers {
-		lastPull := ""
-		if bouncer.LastPull != nil {
-			lastPull = bouncer.LastPull.Format(time.RFC3339)
-		}
-
-		bouncersInfo[i] = &models.MetricsBouncerInfo{
-			Version:    bouncer.Version,
-			CustomName: bouncer.Name,
-			Name:       bouncer.Type,
-			LastPull:   lastPull,
-		}
-	}
-
-	return &models.Metrics{
-		ApilVersion: new(version.String()),
-		Machines:    machinesInfo,
-		Bouncers:    bouncersInfo,
-	}, nil
-}
-
 func (a *apic) fetchMachineIDs(ctx context.Context) ([]string, error) {
 	machines, err := a.dbClient.ListMachines(ctx)
 	if err != nil {
@@ -451,123 +404,12 @@ func (a *apic) fetchMachineIDs(ctx context.Context) ([]string, error) {
 	return ret, nil
 }
 
-// upgradeMetricsInterval switches from the unenrolled to the enrolled interval once the token
-// shows an enrollment: NewAPIC picks the interval from a token that can predate it.
-func (a *apic) upgradeMetricsInterval() bool {
-	if a.metricsInterval != metricsIntervalUnenrolled {
-		return false
-	}
-
-	if enrolled, _ := a.enrollment(); !enrolled {
-		return false
-	}
-
-	a.metricsInterval = metricsIntervalDefault
-
-	return true
-}
-
-// SendMetrics sends metrics to the API server until it receives a stop signal.
-//
-// Metrics are sent at start, then at the randomized metricsIntervalFirst,
-// then at regular metricsInterval. If a change is detected in the list
-// of machines, the next metrics are sent immediately.
-func (a *apic) SendMetrics(ctx context.Context, stop chan bool) {
-	// verify the list of machines every <checkInt> interval
-	const checkInt = 20 * time.Second
-
-	// intervals must always be > 0
-	metInts := []time.Duration{1 * time.Millisecond, a.metricsIntervalFirst, a.metricsInterval}
-
-	log.Infof("Start sending metrics to CrowdSec Central API (interval: %s once, then %s)",
-		metInts[1].Round(time.Second), metInts[2])
-
-	count := -1
-	nextMetInt := func() time.Duration {
-		if count < len(metInts)-1 {
-			count++
-		}
-
-		return metInts[count]
-	}
-
-	machineIDs := []string{}
-
-	reloadMachineIDs := func() {
-		ids, err := a.fetchMachineIDs(ctx)
-		if err != nil {
-			log.Debugf("unable to get machines (%s), will retry", err)
-
-			return
-		}
-
-		machineIDs = ids
-	}
-
-	// store the list of machine IDs to compare
-	// with the next list
-	reloadMachineIDs()
-
-	checkTicker := time.NewTicker(checkInt)
-	metTicker := time.NewTicker(nextMetInt())
-
-	for {
-		select {
-		case <-stop:
-			checkTicker.Stop()
-			metTicker.Stop()
-
-			return
-		case <-checkTicker.C:
-			oldIDs := machineIDs
-
-			reloadMachineIDs()
-
-			if !slices.Equal(oldIDs, machineIDs) {
-				log.Infof("capi metrics: machines changed, immediate send")
-				metTicker.Reset(1 * time.Millisecond)
-			}
-
-			if a.upgradeMetricsInterval() {
-				log.Infof("capi metrics: instance is enrolled, immediate send, then every %s", a.metricsInterval)
-				metInts[1], metInts[2] = a.metricsInterval, a.metricsInterval
-				metTicker.Reset(1 * time.Millisecond)
-			}
-		case <-metTicker.C:
-			metTicker.Stop()
-
-			metrics, err := a.GetMetrics(ctx)
-			if err != nil {
-				log.Errorf("unable to get metrics (%s)", err)
-			}
-			// metrics are nil if they could not be retrieved
-			if metrics != nil {
-				log.Info("capi metrics: sending")
-
-				_, _, err = a.apiClient.Metrics.Add(ctx, metrics)
-				if err != nil {
-					csmetrics.CapiErrors.WithLabelValues(csmetrics.CapiOperationMetrics).Inc()
-					log.Errorf("capi metrics: failed: %s", err)
-				}
-			}
-
-			metTicker.Reset(nextMetInt())
-		case <-a.metricsTomb.Dying(): // if one apic routine is dying, do we kill the others?
-			checkTicker.Stop()
-			metTicker.Stop()
-			a.pullTomb.Kill(nil)
-			a.pushTomb.Kill(nil)
-
-			return
-		}
-	}
-}
-
 // SendUsageMetrics pushes the usage metrics to CAPI until metricsTomb dies.
 //
 // They are sent at start, then at the randomized usageMetricsIntervalFirst, then at regular
-// usageMetricsInterval. A change in the list of machines, or an enrollment, triggers an
-// immediate send, so that the console doesn't wait a full interval to show it.
+// usageMetricsInterval (longer when not enrolled). A change in the list of machines, or an
+// enrollment, triggers an immediate send, so that the console doesn't wait a full interval to
+// show it.
 func (a *apic) SendUsageMetrics(ctx context.Context) {
 	// intervals must always be > 0
 	intervals := []time.Duration{time.Millisecond, a.usageMetricsIntervalFirst, a.usageMetricsInterval}
@@ -623,7 +465,13 @@ func (a *apic) SendUsageMetrics(ctx context.Context) {
 			if enrolled, _ := a.enrollment(); enrolled && !wasEnrolled {
 				wasEnrolled = true
 
-				log.Infof("capi usage metrics: instance is enrolled, immediate send")
+				// NewAPIC picks the interval from a token that can predate the enrollment
+				if a.usageMetricsInterval == usageMetricsIntervalUnenrolled {
+					a.usageMetricsInterval = usageMetricsInterval
+					intervals[1], intervals[2] = a.usageMetricsInterval, a.usageMetricsInterval
+				}
+
+				log.Infof("capi usage metrics: instance is enrolled, immediate send, then every %s", intervals[2])
 				ticker.Reset(time.Millisecond)
 			}
 		case <-ticker.C:

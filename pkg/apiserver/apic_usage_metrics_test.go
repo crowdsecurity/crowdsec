@@ -13,10 +13,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/golang-jwt/jwt/v4"
 	"github.com/jarcoal/httpmock"
 	"github.com/stretchr/testify/require"
 
 	"github.com/crowdsecurity/crowdsec/pkg/apiclient"
+	"github.com/crowdsecurity/crowdsec/pkg/csconfig"
 	"github.com/crowdsecurity/crowdsec/pkg/database/ent"
 	"github.com/crowdsecurity/crowdsec/pkg/database/ent/machine"
 	"github.com/crowdsecurity/crowdsec/pkg/database/ent/metric"
@@ -413,17 +415,18 @@ func TestAPICSendUsageMetrics(t *testing.T) {
 	tests := []struct {
 		name string
 		// done after the startup push; nil: nothing changes
-		change   func(*apic)
-		wantPush bool
+		change       func(*apic)
+		wantPush     bool
+		wantInterval time.Duration
 	}{
-		{"nothing changes", nil, false},
-		{"a machine is added", func(api *apic) { addMachine(t, ctx, api, "new") }, true},
-		{"a bouncer is added", func(api *apic) { addBouncer(t, ctx, api, "new") }, false},
+		{"nothing changes", nil, false, usageMetricsIntervalUnenrolled},
+		{"a machine is added", func(api *apic) { addMachine(t, ctx, api, "new") }, true, usageMetricsIntervalUnenrolled},
+		{"a bouncer is added", func(api *apic) { addBouncer(t, ctx, api, "new") }, false, usageMetricsIntervalUnenrolled},
 		{"the instance is enrolled", func(api *apic) {
 			api.tokenMu.Lock()
 			api.enrolled = true
 			api.tokenMu.Unlock()
-		}, true},
+		}, true, usageMetricsInterval},
 	}
 
 	for _, tc := range tests {
@@ -432,9 +435,10 @@ func TestAPICSendUsageMetrics(t *testing.T) {
 			mockCAPI(t, api, http.StatusOK)
 			addMachine(t, ctx, api, "lp1")
 
-			// only the triggers can send before the regular schedule
-			api.usageMetricsIntervalFirst = time.Hour
-			api.usageMetricsInterval = time.Hour
+			// as NewAPIC sets them for an unenrolled instance: only the triggers can send
+			// before the regular schedule
+			api.usageMetricsIntervalFirst = usageMetricsIntervalUnenrolled
+			api.usageMetricsInterval = usageMetricsIntervalUnenrolled
 			api.usageMetricsCheckInterval = 10 * time.Millisecond
 
 			httpmock.ZeroCallCounters()
@@ -446,10 +450,10 @@ func TestAPICSendUsageMetrics(t *testing.T) {
 				return nil
 			})
 
-			defer func() {
+			stop := func() {
 				api.metricsTomb.Kill(nil)
 				require.NoError(t, api.metricsTomb.Wait())
-			}()
+			}
 
 			require.Eventually(t, func() bool { return calls() == 1 }, time.Second, 5*time.Millisecond,
 				"usage metrics are sent at startup")
@@ -460,10 +464,54 @@ func TestAPICSendUsageMetrics(t *testing.T) {
 
 			if tc.wantPush {
 				require.Eventually(t, func() bool { return calls() == 2 }, time.Second, 5*time.Millisecond)
-				return
+			} else {
+				require.Never(t, func() bool { return calls() > 1 }, 100*time.Millisecond, 5*time.Millisecond)
 			}
 
-			require.Never(t, func() bool { return calls() > 1 }, 100*time.Millisecond, 5*time.Millisecond)
+			stop()
+			require.Equal(t, tc.wantInterval, api.usageMetricsInterval)
+		})
+	}
+}
+
+func TestNewAPICUsageMetricsIntervals(t *testing.T) {
+	ctx := t.Context()
+
+	tests := []struct {
+		name     string
+		token    string
+		firstMin time.Duration
+		firstMax time.Duration
+		interval time.Duration
+	}{
+		{"not enrolled", testJWT(t, jwt.MapClaims{"id": "machine"}), 11 * time.Hour, 13 * time.Hour, 12 * time.Hour},
+		{"enrolled", testJWT(t, jwt.MapClaims{"id": "machine", "organization_id": "org"}), 15 * time.Minute, 45 * time.Minute, 30 * time.Minute},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			httpmock.Activate()
+			defer httpmock.DeactivateAndReset()
+
+			httpmock.RegisterResponder("POST", "http://foobar/v3/watchers/login", httpmock.NewBytesResponder(
+				200, jsonMarshalX(models.WatcherAuthResponse{
+					Code:   200,
+					Expire: time.Now().Add(time.Hour).UTC().Format(time.RFC3339),
+					Token:  tc.token,
+				}),
+			))
+
+			api, err := NewAPIC(ctx, &csconfig.OnlineApiClientCfg{
+				Credentials: &csconfig.ApiCredentialsCfg{URL: "http://foobar/", Login: "foo", Password: "bar"},
+				Sharing:     new(true),
+				PullConfig:  csconfig.CapiPullConfig{Community: new(true), Blocklists: new(true)},
+			}, getDBClient(t, ctx), LoadTestConfig(t).API.Server.ConsoleConfig, nil)
+			require.NoError(t, err)
+
+			require.GreaterOrEqual(t, api.usageMetricsIntervalFirst, tc.firstMin)
+			require.LessOrEqual(t, api.usageMetricsIntervalFirst, tc.firstMax)
+			require.Equal(t, tc.interval, api.usageMetricsInterval)
+			require.Equal(t, int64(tc.interval.Seconds()), *api.lapiMetrics().Metrics[0].Meta.WindowSizeSeconds)
 		})
 	}
 }

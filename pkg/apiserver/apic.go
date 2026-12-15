@@ -43,12 +43,13 @@ const (
 	pushIntervalDelta         = time.Second * 7
 	pushCooldownCommunity     = time.Minute
 	pushIntervalNotEnrolled   = time.Minute * 5
-	metricsIntervalDefault    = time.Minute * 30
-	metricsIntervalDelta      = time.Minute * 15
-	metricsIntervalUnenrolled = time.Hour * 12
-	metricsDeltaUnenrolled    = time.Hour
 	usageMetricsInterval      = time.Minute * 30
 	usageMetricsIntervalDelta = time.Minute * 15
+
+	// unenrolled instances only need to tell the console they exist
+	usageMetricsIntervalUnenrolled = time.Hour * 12
+	usageMetricsDeltaUnenrolled    = time.Hour
+
 	usageMetricsCheckInterval = time.Second * 20
 
 	signalsBatchSize = 200
@@ -66,8 +67,6 @@ type apic struct {
 	pushInterval              time.Duration // zero: depends on enrollment and plan
 	pushCooldown              time.Duration // only used along with pushInterval
 	pushIntervalFirst         time.Duration
-	metricsInterval           time.Duration
-	metricsIntervalFirst      time.Duration
 	usageMetricsInterval      time.Duration
 	usageMetricsIntervalFirst time.Duration
 	usageMetricsCheckInterval time.Duration // how often to look for a change worth an immediate send
@@ -230,8 +229,6 @@ func NewAPIC(ctx context.Context, config *csconfig.OnlineApiClientCfg, dbClient 
 		pullInterval:              pullIntervalDefault,
 		pullIntervalFirst:         randomDuration(pullIntervalDefault, pullIntervalDelta),
 		pushIntervalFirst:         randomDuration(pushIntervalDefault, pushIntervalDelta),
-		metricsInterval:           metricsIntervalDefault,
-		metricsIntervalFirst:      randomDuration(metricsIntervalDefault, metricsIntervalDelta),
 		usageMetricsInterval:      usageMetricsInterval,
 		usageMetricsIntervalFirst: randomDuration(usageMetricsInterval, usageMetricsIntervalDelta),
 		usageMetricsCheckInterval: usageMetricsCheckInterval,
@@ -268,10 +265,9 @@ func NewAPIC(ctx context.Context, config *csconfig.OnlineApiClientCfg, dbClient 
 
 	err = ret.Authenticate(ctx, config)
 
-	// enrolling requires a restart
 	if !ret.apiClient.IsEnrolled() {
-		ret.metricsInterval = metricsIntervalUnenrolled
-		ret.metricsIntervalFirst = randomDuration(metricsIntervalUnenrolled, metricsDeltaUnenrolled)
+		ret.usageMetricsInterval = usageMetricsIntervalUnenrolled
+		ret.usageMetricsIntervalFirst = randomDuration(usageMetricsIntervalUnenrolled, usageMetricsDeltaUnenrolled)
 	}
 
 	return ret, err
