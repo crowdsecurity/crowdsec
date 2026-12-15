@@ -79,6 +79,15 @@ func updateURI(uri string, lq LokiQueryRangeResponse, infinite bool) (string, er
 	return u.String(), nil
 }
 
+func countEntries(lq LokiQueryRangeResponse) int {
+	n := 0
+	for _, stream := range lq.Data.Result {
+		n += len(stream.Entries)
+	}
+
+	return n
+}
+
 func (lc *LokiClient) SetTomb(t *tomb.Tomb) {
 	lc.t = t
 }
@@ -147,7 +156,7 @@ func (lc *LokiClient) queryRange(ctx context.Context, uri string, c chan *LokiQu
 				body, _ := io.ReadAll(resp.Body)
 				resp.Body.Close()
 				if ok := lc.shouldRetry(); !ok {
-					return fmt.Errorf("bad HTTP response code: %d: %s: %w", resp.StatusCode, string(body), err)
+					return fmt.Errorf("bad HTTP response code: %d: %s", resp.StatusCode, string(body))
 				}
 				lc.increaseTicker(ticker)
 				continue
@@ -166,8 +175,9 @@ func (lc *LokiClient) queryRange(ctx context.Context, uri string, c chan *LokiQu
 			lc.Logger.Tracef("Got response: %+v", lq)
 			c <- &lq
 			lc.resetFailStart()
-			if !infinite && (len(lq.Data.Result) == 0 || len(lq.Data.Result[0].Entries) < lc.config.Limit) {
-				lc.Logger.Infof("Got less than %d results (%d), stopping", lc.config.Limit, len(lq.Data.Result))
+
+			if entries := countEntries(lq); !infinite && entries < lc.config.Limit {
+				lc.Logger.Infof("Got less than %d entries (%d), stopping", lc.config.Limit, entries)
 				close(c)
 				return nil
 			}
