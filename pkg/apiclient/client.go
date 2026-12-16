@@ -44,7 +44,6 @@ type ApiClient struct {
 	Alerts         *AlertsService
 	Allowlists     *AllowlistsService
 	Auth           *AuthService
-	Metrics        *MetricsService
 	Signal         *SignalService
 	HeartBeat      *HeartBeatService
 	UsageMetrics   *UsageMetricsService
@@ -217,7 +216,6 @@ func newJWTClient(config *Config, tlsconfig *tls.Config) *ApiClient {
 	c.Alerts = (*AlertsService)(&c.common)
 	c.Allowlists = (*AllowlistsService)(&c.common)
 	c.Auth = (*AuthService)(&c.common)
-	c.Metrics = (*MetricsService)(&c.common)
 	c.Signal = (*SignalService)(&c.common)
 	c.DecisionDelete = (*DecisionDeleteService)(&c.common)
 	c.HeartBeat = (*HeartBeatService)(&c.common)
@@ -263,7 +261,6 @@ func newNoAuthClient(url *url.URL, prefix string, userAgent string, client *http
 	c.Alerts = (*AlertsService)(&c.common)
 	c.Allowlists = (*AllowlistsService)(&c.common)
 	c.Auth = (*AuthService)(&c.common)
-	c.Metrics = (*MetricsService)(&c.common)
 	c.Signal = (*SignalService)(&c.common)
 	c.DecisionDelete = (*DecisionDeleteService)(&c.common)
 	c.HeartBeat = (*HeartBeatService)(&c.common)
