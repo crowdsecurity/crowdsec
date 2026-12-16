@@ -66,26 +66,14 @@ if [ "$1" = configure ]; then
 
     systemctl enable --now crowdsec-hubupdate.timer >/dev/null 2>&1 || true
 
-    LAPI=true
-    API=$(cscli config show --key "Config.API.Server")
-    if [ "$API" = "nil" ] ; then
-        LAPI=false
-    else
-        # If API server is explicitly disabled, don't attempt port checks
-        ENABLED=$(cscli config show --key "Config.API.Server.Enable" 2>/dev/null || true)
-        if [ "$ENABLED" = "false" ]; then
-            LAPI=false
-        fi
-        # Extract port from ListenURI robustly (handles IPv6 like ::8080)
-        URI=$(cscli config show --key "Config.API.Server.ListenURI" 2>/dev/null || true)
-        PORT=${URI##*:}
-    fi
-    # Start if lapi disabled, or if port is unspecified, or if port is free.
-    if [ "$LAPI" = false ] || [ -z "$PORT" ] || [ -z "$(ss -nlt "sport = ${PORT}" 2>/dev/null | grep -v ^State || true)" ]  ; then
-        systemctl start crowdsec
-    else
-        echo "Not attempting to start crowdsec, port ${PORT} is already used or lapi was disabled"
-        echo "This port is configured through /etc/crowdsec/config.yaml and /etc/crowdsec/local_api_credentials.yaml"
+    # Always attempt to start crowdsec. A listener on the LAPI port number at
+    # another address does not conflict with listen_uri, so an ss pre-check
+    # cannot tell a real bind conflict from an unrelated service and could
+    # leave crowdsec stopped after an upgrade.
+    # A failed start must not abort package configuration; report it instead.
+    if ! systemctl start crowdsec; then
+        echo "WARNING: crowdsec service failed to start." >&2
+        echo "Check 'systemctl status crowdsec' and 'journalctl -u crowdsec'; the LAPI listen address may already be in use." >&2
     fi
 
     GREEN=$(printf '\033[0;32m')

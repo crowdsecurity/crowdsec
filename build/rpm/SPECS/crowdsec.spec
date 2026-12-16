@@ -195,27 +195,14 @@ echo "You can always run the configuration again interactively by using 'cscli s
 %systemd_post %{name}.service
 
 if [ $1 == 1 ]; then
-    LAPI=true
-    API=$(cscli config show --key "Config.API.Server")
-    if [ "$API" = "nil" ] ; then
-        LAPI=false
-    else
-       ENABLED=$(cscli config show --key "Config.API.Server.Enable" 2>/dev/null || true)
-       if [ "$ENABLED" = "false" ]; then
-           LAPI=false
-       fi
-        URI=$(cscli config show --key "Config.API.Server.ListenURI" 2>/dev/null || true)
-        PORT=${URI##*:}
-    fi
-    if [ "$LAPI" = false ] || [ -z "$PORT" ] || [ -z "$(ss -nlt "sport = ${PORT}" 2>/dev/null | grep -v ^State || true)" ]  ; then
-        %if 0%{?fc35} || 0%{?fc36}
-        systemctl enable crowdsec 
-        %endif
-        systemctl start crowdsec || echo "crowdsec is not started"
-    else
-        echo "Not attempting to start crowdsec, port ${PORT} is already used or lapi was disabled"
-        echo "This port is configured through /etc/crowdsec/config.yaml and /etc/crowdsec/local_api_credentials.yaml"
-    fi
+    # Always attempt to start crowdsec: a listener on the LAPI port number at
+    # another address does not conflict with listen_uri, so an ss pre-check
+    # could leave crowdsec stopped after an upgrade. A failed start stays
+    # non-fatal via the || echo fallback.
+    %if 0%{?fc35} || 0%{?fc36}
+    systemctl enable crowdsec
+    %endif
+    systemctl start crowdsec || echo "crowdsec is not started"
 fi
 
 %systemd_post %{name}-hubupdate.timer
