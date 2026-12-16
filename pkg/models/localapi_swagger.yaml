@@ -1215,6 +1215,13 @@ definitions:
         description: log processors metrics
       lapi:
         $ref: '#/definitions/LapiMetrics'
+      batch_id:
+        type: integer
+        format: int64
+        description: set by the LAPI when pushing to the CAPI, UTC timestamp of the first request of the push, the same on all its requests
+      last_in_batch:
+        type: boolean
+        description: set by the LAPI when pushing to the CAPI, on the last request of the push
   BaseMetrics:
     title: BaseMetrics
     type: object

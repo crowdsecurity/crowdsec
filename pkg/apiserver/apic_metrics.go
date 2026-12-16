@@ -299,6 +299,16 @@ readLoop:
 		return nil, nil
 	}
 
+	if !drained {
+		// a full batch can't tell whether it was the last one, and the last request must say so
+		more, err := a.dbClient.GetUnsentMetrics(ctx, lastID, 1)
+		if err != nil {
+			return nil, err
+		}
+
+		drained = len(more) == 0
+	}
+
 	batch := newUsageMetricsBatch(lpMetrics, rcMetrics, ids, lastID)
 	batch.size = size
 	batch.drained = drained
@@ -463,12 +473,26 @@ func (a *apic) pushUsageMetrics(ctx context.Context) {
 		}
 	}
 
+	// CAPI only takes the list of sources as complete once it has seen the whole batch
+	var batchStartSec int64
+
+	nothingLeft := func() bool {
+		return len(unsentLPs) == 0 && len(unsentRCs) == 0
+	}
+
 	// false when the rest must wait for the next run
-	send := func(batch *usageMetricsBatch) bool {
+	send := func(batch *usageMetricsBatch, last bool) bool {
 		if lapi != nil {
 			batch.metrics.Lapi = lapi
 			lapi = nil
 		}
+
+		if batchStartSec == 0 {
+			batchStartSec = time.Now().UTC().Unix()
+		}
+
+		batch.metrics.BatchID = batchStartSec
+		batch.metrics.LastInBatch = last
 
 		switch a.sendUsageMetricsBatch(ctx, batch) {
 		case usageMetricsRetryLater:
@@ -507,7 +531,9 @@ func (a *apic) pushUsageMetrics(ctx context.Context) {
 			a.fillUsageMetricsBatch(batch, unsentLPs, unsentRCs)
 		}
 
-		if !send(batch) {
+		last := batch.drained && nothingLeft()
+
+		if !send(batch, last) || last {
 			return
 		}
 	}
@@ -517,11 +543,14 @@ func (a *apic) pushUsageMetrics(ctx context.Context) {
 		batch := newUsageMetricsBatch(nil, nil, nil, afterID)
 		a.fillUsageMetricsBatch(batch, unsentLPs, unsentRCs)
 
+		// only if rows vanished since we saw them: better no last request than an empty one
 		if batch.empty() && lapi == nil {
 			return
 		}
 
-		if !send(batch) {
+		last := nothingLeft()
+
+		if !send(batch, last) || last {
 			return
 		}
 	}

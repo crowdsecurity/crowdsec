@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -334,7 +335,7 @@ func TestAPICPushUsageMetrics(t *testing.T) {
 		for _, status := range []int{http.StatusInternalServerError, http.StatusTooManyRequests, http.StatusUnauthorized} {
 			t.Run(http.StatusText(status), func(t *testing.T) {
 				api := getAPIC(t, ctx)
-				mockCAPI(t, api, status)
+				failed := mockCAPI(t, api, status)
 
 				addMachine(t, ctx, api, "lp1")
 				ids := addMetrics(t, ctx, api, metric.GeneratedTypeLP, "lp1", time.Now().UTC(),
@@ -350,6 +351,7 @@ func TestAPICPushUsageMetrics(t *testing.T) {
 				api.pushUsageMetrics(ctx)
 
 				require.Equal(t, 1, httpmock.GetCallCountInfo()["POST "+usageMetricsURL], "the drain stops at the first failure")
+				require.False(t, (*failed)[0].LastInBatch, "an interrupted push never claims to be complete")
 				require.Len(t, pendingMetrics(t, ctx, api), len(ids))
 
 				// once the CAPI is back, the whole backlog goes out
@@ -593,6 +595,24 @@ func TestAPICPushUsageMetricsAllSources(t *testing.T) {
 			wantRequests: 3,
 			wantFirstLPs: []string{"lp1", "lp2"},
 		},
+		{
+			name:   "rows filling a batch exactly end the push there",
+			budget: usageMetricsBatchBytes,
+			setup: func(api *apic) {
+				addMachine(t, ctx, api, "lp1")
+
+				payloads := make([]string, usageMetricsBatchRows)
+				for i := range payloads {
+					payloads[i] = usageMetricsPayload(strconv.Itoa(i), 0)
+				}
+
+				addMetrics(t, ctx, api, metric.GeneratedTypeLP, "lp1", time.Now().UTC(), payloads...)
+			},
+			wantLPs:      map[string]int{"lp1": usageMetricsBatchRows},
+			wantRCs:      map[string]int{},
+			wantRequests: 1,
+			wantFirstLPs: []string{"lp1"},
+		},
 	}
 
 	for _, tc := range tests {
@@ -623,6 +643,10 @@ func TestAPICPushUsageMetricsAllSources(t *testing.T) {
 				if i > 0 {
 					require.Nil(t, met.Lapi, "the lapi block is sent once")
 				}
+
+				require.NotZero(t, met.BatchID)
+				require.Equal(t, (*sent)[0].BatchID, met.BatchID, "one batch id per push")
+				require.Equal(t, i == len(*sent)-1, met.LastInBatch, "only the last request closes the batch")
 
 				for _, lp := range met.LogProcessors {
 					require.NotContains(t, gotLPs, lp.Name, "reported twice")
