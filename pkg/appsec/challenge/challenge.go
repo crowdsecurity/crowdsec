@@ -96,6 +96,15 @@ const DefaultChallengeCSP = "default-src 'self'; script-src 'self' 'unsafe-inlin
 //go:embed challenge.html.tmpl
 var htmlTemplate string
 
+// challengeBlockTemplate is everything the challenge needs to run and to
+// complete: the status API, the PoW parameters, the fingerprint scanner tag
+// and the challenge module. It is rendered first and handed to the page
+// template as {{.CrowdsecChallenge}}, so a custom page (Config.TemplatePath)
+// only has to place that one action.
+//
+//go:embed challenge_block.html.tmpl
+var challengeBlockTemplate string
+
 // grantRedirectBody is the body of the 307 from GrantChallengeCookie — a no-JS
 // fallback for HTTP clients that don't auto-follow Location. Static, so no
 // per-request parsing is needed.
@@ -183,9 +192,27 @@ type ChallengeRuntime struct {
 	// fingerprint envelope. Defaults to MaxCookieLen (the browser limit).
 	maxCookieLen int
 
-	// htmlTpl is the challenge HTML template, parsed once and reused so
-	// GetChallengePage doesn't re-parse per request.
+	// cookieSameSiteNone issues the challenge and test cookies as
+	// SameSite=None; Secure; Partitioned so the challenge works in a
+	// cross-site iframe. False keeps SameSite=Lax.
+	cookieSameSiteNone bool
+
+	// htmlTpl is the challenge HTML page template (built-in, or the operator's
+	// via Config.TemplatePath), parsed once and reused so GetChallengePage
+	// doesn't re-parse per request.
 	htmlTpl *template.Template
+
+	// defaultTpl is the built-in page, kept even when htmlTpl is the operator's:
+	// startup validation can't catch a template that only fails on some
+	// request data, and a failed render must not let the request through.
+	defaultTpl *template.Template
+
+	// lastRenderFallbackWarn (unix nanos) rate-limits the fallback warning,
+	// which would otherwise fire on every challenged request.
+	lastRenderFallbackWarn atomic.Int64
+
+	// blockTpl renders the {{.CrowdsecChallenge}} value injected into htmlTpl.
+	blockTpl *template.Template
 
 	// spent burns consumed per-challenge nonces (`r`) to enforce single-use and
 	// eliminate replay (in-memory, single instance — see spent_set.go).
@@ -207,11 +234,15 @@ type runtimeOptions struct {
 	maxLiveEpochs             int
 	cookieTTL                 time.Duration
 	maxCookieLen              int
+	cookieSameSiteNone        bool
 	cryptoObfuscationPoolSize int
 	spentSetMaxEntries        int
 	customJS                  string
 	customJSTimeout           time.Duration
 	logger                    *log.Entry // nil → default "challenge" sublogger
+	// htmlTpl is the operator's challenge page (Config.TemplatePath), already
+	// parsed and validated by BuildOptions. nil → the built-in page.
+	htmlTpl *template.Template
 	// skipPreWarm drops the constructor's synchronous obfuscation and the
 	// background pre-warmer. Only withoutPreWarm (challenge_test.go) sets it.
 	skipPreWarm bool
@@ -287,6 +318,14 @@ func WithMaxCookieLen(n int) Option {
 	}
 }
 
+// WithCookieSameSiteNone switches the challenge cookies to
+// SameSite=None; Secure; Partitioned (see Config.CookieSameSite).
+func WithCookieSameSiteNone(enabled bool) Option {
+	return func(o *runtimeOptions) {
+		o.cookieSameSiteNone = enabled
+	}
+}
+
 // WithCryptoObfuscationPoolSize sets the per-epoch sign-key obfuscation pool size
 // (see Config.CryptoObfuscationPoolSize); values below 1 are ignored.
 func WithCryptoObfuscationPoolSize(n int) Option {
@@ -302,6 +341,17 @@ func WithSpentSetMaxEntries(n int) Option {
 	return func(o *runtimeOptions) {
 		if n >= 1 {
 			o.spentSetMaxEntries = n
+		}
+	}
+}
+
+// WithHTMLTemplate replaces the built-in challenge page with an
+// operator-supplied one (see Config.TemplatePath). The template must already be
+// validated — use LoadPageTemplate; a nil template is ignored.
+func WithHTMLTemplate(tpl *template.Template) Option {
+	return func(o *runtimeOptions) {
+		if tpl != nil {
+			o.htmlTpl = tpl
 		}
 	}
 }
@@ -500,9 +550,19 @@ func NewChallengeRuntime(ctx context.Context, opts ...Option) (*ChallengeRuntime
 	// is pretty much hardcoded and trusted; html/template would escape the JS
 	// we inject. Parsed once here so GetChallengePage doesn't re-parse on
 	// every request.
-	htmlTpl, err := template.New("challenge").Parse(htmlTemplate)
+	defaultTpl, err := template.New("challenge").Parse(htmlTemplate)
 	if err != nil {
 		return nil, fmt.Errorf("parse challenge html template: %w", err)
+	}
+
+	htmlTpl := resolvedOpts.htmlTpl
+	if htmlTpl == nil {
+		htmlTpl = defaultTpl
+	}
+
+	blockTpl, err := template.New("challenge_block").Parse(challengeBlockTemplate)
+	if err != nil {
+		return nil, fmt.Errorf("parse challenge block template: %w", err)
 	}
 
 	challengeRuntime := &ChallengeRuntime{
@@ -514,7 +574,10 @@ func NewChallengeRuntime(ctx context.Context, opts ...Option) (*ChallengeRuntime
 		dynamicModuleCache: make(map[int64][]string),
 		cookieTTL:          cookieTTL,
 		maxCookieLen:       maxCookieLen,
+		cookieSameSiteNone: resolvedOpts.cookieSameSiteNone,
 		htmlTpl:            htmlTpl,
+		defaultTpl:         defaultTpl,
+		blockTpl:           blockTpl,
 		spent:              newSpentSet(spentSetMaxEntries),
 		customJSTimeout:    customJSTimeout,
 		logger:             logger,
@@ -552,6 +615,7 @@ func NewChallengeRuntime(ctx context.Context, opts ...Option) (*ChallengeRuntime
 		"rotation_interval": rotationInterval,
 		"cookie_ttl":        cookieTTL,
 		"max_cookie_len":    maxCookieLen,
+		"cookie_same_site":  challengeRuntime.cookieSameSite(),
 		"pow_difficulty":    defaultPowDifficulty,
 		"crypto_pool_size":  cryptoPoolSize,
 	}
@@ -586,7 +650,7 @@ func (c *ChallengeRuntime) Close(ctx context.Context) error {
 
 // GetChallengePage renders the challenge HTML page with the given PoW difficulty.
 // If difficulty is 0, the default difficulty is used.
-func (c *ChallengeRuntime) GetChallengePage(ctx context.Context, userAgent string, difficulty int) (string, error) {
+func (c *ChallengeRuntime) GetChallengePage(ctx context.Context, userAgent string, difficulty int, page *PageOverrides) (string, error) {
 	_ = userAgent
 
 	if difficulty <= 0 {
@@ -637,6 +701,52 @@ func (c *ChallengeRuntime) GetChallengePage(ctx context.Context, userAgent strin
 		return "", fmt.Errorf("build dynamic key module: %w", err)
 	}
 
+	if page == nil {
+		page = &PageOverrides{}
+	}
+
+	data := c.newPageData(challengeCode, dynamicModule, difficulty, powSalt, powMAC, ts, r)
+	page.addTo(data)
+
+	var renderedBlock strings.Builder
+	if err := c.blockTpl.Execute(&renderedBlock, data); err != nil {
+		return "", fmt.Errorf("render challenge block: %w", err)
+	}
+
+	data["CrowdsecChallenge"] = renderedBlock.String()
+
+	var renderedPage strings.Builder
+	if err := c.htmlTpl.Execute(&renderedPage, data); err != nil {
+		if c.htmlTpl == c.defaultTpl {
+			return "", fmt.Errorf("render challenge page: %w", err)
+		}
+
+		c.warnRenderFallback(err)
+
+		// Execute may have written part of the custom page already.
+		renderedPage.Reset()
+		if err := c.defaultTpl.Execute(&renderedPage, data); err != nil {
+			return "", fmt.Errorf("render built-in challenge page: %w", err)
+		}
+	}
+	return renderedPage.String(), nil
+}
+
+const renderFallbackWarnInterval = time.Minute
+
+func (c *ChallengeRuntime) warnRenderFallback(err error) {
+	now := time.Now().UnixNano()
+	last := c.lastRenderFallbackWarn.Load()
+	if now-last >= int64(renderFallbackWarnInterval) && c.lastRenderFallbackWarn.CompareAndSwap(last, now) {
+		c.log().Warnf("custom challenge page failed to render, serving the built-in page instead (logged at most once per %s): %s", renderFallbackWarnInterval, err)
+		return
+	}
+	c.log().Debugf("custom challenge page failed to render, serving the built-in page instead: %s", err)
+}
+
+// newPageData builds the template data shared by the challenge block and the
+// page itself.
+func (c *ChallengeRuntime) newPageData(challengeCode, dynamicModule string, difficulty int, powSalt, powMAC, ts, r string) map[string]interface{} {
 	// Empty drops the script tag, rather than pointing every challenge page at
 	// an empty file.
 	customJSPath := ""
@@ -644,23 +754,28 @@ func (c *ChallengeRuntime) GetChallengePage(ctx context.Context, userAgent strin
 		customJSPath = ChallengeCustomJSPath
 	}
 
-	var renderedPage strings.Builder
-
-	if err := c.htmlTpl.Execute(&renderedPage, map[string]interface{}{
+	return map[string]interface{}{
 		"JSChallenge":       challengeCode,
 		"DynamicModule":     dynamicModule,
 		"FPScannerPath":     ChallengeFPScannerPath,
 		"CustomJSPath":      customJSPath,
 		"CustomJSTimeoutMS": c.customJSTimeout.Milliseconds(),
+		"TestCookieAttrs":   c.testCookieAttrs(),
 		"PowDifficulty":     difficulty,
 		"PowPrefix":         powSalt,
 		"PowMAC":            powMAC,
 		"Timestamp":         ts,
 		"R":                 r,
-	}); err != nil {
-		return "", fmt.Errorf("render challenge page: %w", err)
 	}
-	return renderedPage.String(), nil
+}
+
+// zeroPageData is the render-path data with every value zeroed, so template
+// validation (config.go) offers the same keys and types the real render does.
+func zeroPageData() map[string]interface{} {
+	data := (&ChallengeRuntime{}).newPageData("", "", 0, "", "", "", "")
+	(&PageOverrides{}).addTo(data)
+
+	return data
 }
 
 // ValidateChallengeResponse parses a submit POST and runs the full chain:
@@ -796,12 +911,7 @@ func (c *ChallengeRuntime) ValidateChallengeResponse(request *http.Request, body
 		return nil, FingerprintData{}, 0, fmt.Errorf("failed to seal challenge cookie: %w", err)
 	}
 
-	ck := cookie.NewAppsecCookie(ChallengeCookieName).HttpOnly().Path("/").SameSite(cookie.SameSiteLax).ExpiresIn(c.cookieTTL).Value(cookieValue)
-	if request.URL.Scheme == "https" {
-		ck = ck.Secure()
-	}
-
-	return ck, fpData, clientDifficulty, nil
+	return c.newChallengeCookie(request, c.cookieTTL, cookieValue), fpData, clientDifficulty, nil
 }
 
 // SealAllowlistCookie mints an allowlist-bypass cookie (no fingerprint, with
@@ -825,12 +935,38 @@ func (c *ChallengeRuntime) SealAllowlistCookie(request *http.Request, reason str
 		return nil, fmt.Errorf("failed to seal allowlist cookie: %w", err)
 	}
 
-	ck := cookie.NewAppsecCookie(ChallengeCookieName).HttpOnly().Path("/").SameSite(cookie.SameSiteLax).ExpiresIn(ttl).Value(cookieValue)
+	return c.newChallengeCookie(request, ttl, cookieValue), nil
+}
+
+func (c *ChallengeRuntime) cookieSameSite() string {
+	if c.cookieSameSiteNone {
+		return cookie.SameSiteNone
+	}
+	return cookie.SameSiteLax
+}
+
+// newChallengeCookie builds the challenge cookie with the configured SameSite
+// mode. In None mode Secure is set regardless of request.URL.Scheme: behind a
+// bouncer the scheme seen here is often http even when the browser is on https.
+func (c *ChallengeRuntime) newChallengeCookie(request *http.Request, ttl time.Duration, value string) *cookie.AppsecCookie {
+	ck := cookie.NewAppsecCookie(ChallengeCookieName).HttpOnly().Path("/").SameSite(c.cookieSameSite()).ExpiresIn(ttl).Value(value)
+	if c.cookieSameSiteNone {
+		return ck.Secure().Partitioned()
+	}
 	if request.URL.Scheme == "https" {
 		ck = ck.Secure()
 	}
+	return ck
+}
 
-	return ck, nil
+// testCookieAttrs are the attributes of the page's cookies-enabled probe. They
+// must match the challenge cookie's, or the probe passes where the real cookie
+// is then dropped.
+func (c *ChallengeRuntime) testCookieAttrs() string {
+	if c.cookieSameSiteNone {
+		return "path=/; SameSite=None; Secure; Partitioned"
+	}
+	return "path=/; SameSite=Lax"
 }
 
 // CookieData bundles the decoded fingerprint with cookie-envelope metadata for
