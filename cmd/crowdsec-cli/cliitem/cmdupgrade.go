@@ -65,6 +65,8 @@ func (cli *cliItem) upgrade(ctx context.Context, args []string, interactive bool
 		return err
 	}
 
+	plan.SetDataProvider(contentProvider)
+
 	showPlan := (log.StandardLogger().Level >= log.InfoLevel)
 	verbosePlan := (cfg.Cscli.Output == "raw")
 
