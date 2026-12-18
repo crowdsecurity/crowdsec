@@ -461,3 +461,130 @@ func TestAppsecProtocolErrorJSONTooComplex(t *testing.T) {
 
 	runTests(t, tests)
 }
+
+var multipartFieldRule = []appsec_rule.CustomRule{
+	{
+		Name:      "rule1",
+		Zones:     []string{"BODY_ARGS"},
+		Variables: []string{"foo"},
+		Match:     appsec_rule.Match{Type: "contains", Value: "MALICIOUS"},
+	},
+}
+
+const (
+	multipartField = "--b\r\nContent-Disposition: form-data; name=\"foo\"\r\n\r\nMALICIOUS\r\n"
+	multipartEnd   = "--b--\r\n"
+	// A header line with no colon: coraza stops reading the body there.
+	badPartHeader = "--b\r\nnot a header\r\n\r\nx\r\n"
+)
+
+func multipartRequest(body string) appsec.ParsedRequest {
+	return appsec.ParsedRequest{
+		ClientIP:    "1.2.3.4",
+		RemoteAddr:  "127.0.0.1",
+		Method:      "POST",
+		URI:         "/",
+		Headers:     http.Header{"Content-Type": []string{"multipart/form-data; boundary=b"}},
+		Body:        []byte(body),
+		HTTPRequest: &http.Request{Host: "example.com"},
+	}
+}
+
+func requireInvalidMultipartDropped(t *testing.T, events []pipeline.Event, responses []appsec.AppsecTempResponse) {
+	t.Helper()
+
+	require.Len(t, responses, 1)
+	require.True(t, responses[0].InBandInterrupt)
+	require.Equal(t, appsec.BanRemediation, responses[0].Action)
+	// Multipart is parsed without a ctl rule, so the out-of-band pass drops it too.
+	require.Len(t, events, 3)
+
+	for _, evt := range events[1:] {
+		require.Equal(t, "protocol error: invalid_multipart", evt.Parsed["appsec_drop_reason"])
+		// Only the synthetic drop "rule": rule1 never saw foo.
+		require.Len(t, evt.Appsec.MatchedRules, 1)
+		require.Equal(t, "protocol error: invalid_multipart", evt.Appsec.MatchedRules[0]["name"])
+	}
+}
+
+func TestAppsecProtocolErrorInvalidMultipart(t *testing.T) {
+	tests := []appsecRuleTest{
+		{
+			name:             "field after a bad part header is dropped",
+			expected_load_ok: true,
+			inband_rules:     multipartFieldRule,
+			input_request:    multipartRequest(badPartHeader + multipartField + multipartEnd),
+			output_asserts: func(events []pipeline.Event, responses []appsec.AppsecTempResponse, _ appsec.BodyResponse, statusCode int) {
+				requireInvalidMultipartDropped(t, events, responses)
+				require.Equal(t, http.StatusForbidden, statusCode)
+			},
+		},
+		{
+			name:             "cut-off file part is dropped",
+			expected_load_ok: true,
+			inband_rules:     multipartFieldRule,
+			input_request:    multipartRequest("--b\r\nContent-Disposition: form-data; name=\"f\"; filename=\"a.txt\"\r\n\r\nx\r\n" + "foo=MALICIOUS"),
+			output_asserts: func(events []pipeline.Event, responses []appsec.AppsecTempResponse, _ appsec.BodyResponse, _ int) {
+				requireInvalidMultipartDropped(t, events, responses)
+			},
+		},
+		{
+			name:             "malformed Content-Disposition is dropped",
+			expected_load_ok: true,
+			input_request:    multipartRequest("--b\r\nContent-Disposition: form-data; name=\"a\"; name=\"b\"\r\n\r\nx\r\n" + multipartEnd),
+			output_asserts: func(events []pipeline.Event, responses []appsec.AppsecTempResponse, _ appsec.BodyResponse, _ int) {
+				requireInvalidMultipartDropped(t, events, responses)
+			},
+		},
+		{
+			name:             "rule matching before the bad part wins",
+			expected_load_ok: true,
+			inband_rules:     multipartFieldRule,
+			input_request:    multipartRequest(multipartField + badPartHeader + multipartEnd),
+			output_asserts: func(events []pipeline.Event, responses []appsec.AppsecTempResponse, _ appsec.BodyResponse, _ int) {
+				require.Len(t, responses, 1)
+				require.True(t, responses[0].InBandInterrupt)
+				require.Len(t, events, 3)
+				require.Empty(t, events[1].Parsed["appsec_drop_reason"])
+				require.Equal(t, "test-rule", events[1].Appsec.MatchedRules[0]["msg"])
+				// No out-of-band rule to win there.
+				require.Equal(t, "protocol error: invalid_multipart", events[2].Parsed["appsec_drop_reason"])
+			},
+		},
+		{
+			name:             "well-formed multipart passes",
+			expected_load_ok: true,
+			inband_rules:     multipartFieldRule,
+			input_request:    multipartRequest("--b\r\nContent-Disposition: form-data; name=\"foo\"\r\n\r\nharmless\r\n" + multipartEnd),
+			output_asserts: func(events []pipeline.Event, responses []appsec.AppsecTempResponse, _ appsec.BodyResponse, _ int) {
+				requirePassed(t, events, responses)
+			},
+		},
+		{
+			name:             "allowed in pre_eval goes through WAF evaluation",
+			expected_load_ok: true,
+			inband_rules:     multipartFieldRule,
+			pre_eval: []appsec.Hook{
+				{Filter: "1 == 1", Apply: []string{"AllowProtocolError(ProtocolErrorInvalidMultipart)"}},
+			},
+			input_request: multipartRequest(badPartHeader + multipartEnd),
+			output_asserts: func(events []pipeline.Event, responses []appsec.AppsecTempResponse, _ appsec.BodyResponse, _ int) {
+				requirePassed(t, events, responses)
+			},
+		},
+		{
+			name:             "allowing another kind still drops",
+			expected_load_ok: true,
+			inband_rules:     multipartFieldRule,
+			pre_eval: []appsec.Hook{
+				{Filter: "1 == 1", Apply: []string{"AllowProtocolError(ProtocolErrorJSONTooComplex)"}},
+			},
+			input_request: multipartRequest(badPartHeader + multipartField + multipartEnd),
+			output_asserts: func(events []pipeline.Event, responses []appsec.AppsecTempResponse, _ appsec.BodyResponse, _ int) {
+				requireInvalidMultipartDropped(t, events, responses)
+			},
+		},
+	}
+
+	runTests(t, tests)
+}
