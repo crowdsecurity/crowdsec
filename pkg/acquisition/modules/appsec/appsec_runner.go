@@ -270,7 +270,11 @@ func (r *AppsecRunner) processRequest(ctx context.Context, state *appsec.AppsecR
 	}
 
 	// Coraza truncates ARGS_POST and runs phase 2 in the same call, so this can only come after.
-	r.dropOnTooManyArgs(state, request)
+	if r.dropOnTooManyArgs(state, request) {
+		return nil
+	}
+
+	r.dropOnJSONTooComplex(state, request)
 
 	return nil
 }
@@ -296,6 +300,33 @@ func (r *AppsecRunner) dropOnTooManyArgs(state *appsec.AppsecRequestState, reque
 	})
 
 	return true
+}
+
+// jsonTooComplexErrors are the JSON body processor errors after which it stops reading the body.
+var jsonTooComplexErrors = []string{
+	"flattened form exceeds the ",
+	"max recursion reached while reading json object",
+}
+
+// dropOnJSONTooComplex drops the request if coraza stopped reading a JSON body because it was too
+// deep or too large once flattened, unless pre_eval allowed it.
+func (r *AppsecRunner) dropOnJSONTooComplex(state *appsec.AppsecRequestState, request *appsec.ParsedRequest) {
+	vars := state.Tx.Variables()
+	if vars.RequestBodyError().Get() != "1" || state.AllowedProtocolErrors[appsec.ProtocolErrorJSONTooComplex] {
+		return
+	}
+
+	// REQBODY_ERROR_MSG is "<body processor>: <error>".
+	processor, msg, _ := strings.Cut(vars.RequestBodyErrorMsg().Get(), ": ")
+	if !strings.EqualFold(processor, "json") ||
+		!slices.ContainsFunc(jsonTooComplexErrors, func(e string) bool { return strings.HasPrefix(msg, e) }) {
+		return
+	}
+
+	r.dropProtocolError(state, request, &appsec.ProtocolError{
+		Kind:   appsec.ProtocolErrorJSONTooComplex,
+		Detail: msg,
+	})
 }
 
 func (r *AppsecRunner) ProcessInBandRules(ctx context.Context, state *appsec.AppsecRequestState, request *appsec.ParsedRequest) error {
