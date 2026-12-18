@@ -3,6 +3,7 @@ package appsecacquisition
 import (
 	"net/http"
 	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -281,6 +282,179 @@ func TestAppsecProtocolErrorTooManyArgs(t *testing.T) {
 				require.Equal(t, "protocol error: too_many_args", events[1].Parsed["appsec_drop_reason"])
 				require.Equal(t, "protocol error: too_many_args", events[2].Parsed["appsec_drop_reason"])
 				require.True(t, events[2].Appsec.HasOutBandMatches)
+			},
+		},
+	}
+
+	runTests(t, tests)
+}
+
+// jsonBodyProcessor reads application/json bodies as JSON, as the hub's rules do.
+var jsonBodyProcessor = []string{
+	`SecRule REQUEST_HEADERS:Content-Type "@rx ^application/json" "id:9000,phase:1,pass,nolog,ctl:requestBodyProcessor=JSON"`,
+}
+
+var jsonFieldRule = []appsec_rule.CustomRule{
+	{
+		Name:      "rule1",
+		Zones:     []string{"BODY_ARGS"},
+		Variables: []string{"json.foo"},
+		Match:     appsec_rule.Match{Type: "contains", Value: "MALICIOUS"},
+	},
+}
+
+const jsonField = `"foo":"MALICIOUS"`
+
+func jsonRequest(body string) appsec.ParsedRequest {
+	return appsec.ParsedRequest{
+		ClientIP:    "1.2.3.4",
+		RemoteAddr:  "127.0.0.1",
+		Method:      "POST",
+		URI:         "/",
+		Headers:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:        []byte(body),
+		HTTPRequest: &http.Request{Host: "example.com"},
+	}
+}
+
+func nestedArrays(depth int) string {
+	return strings.Repeat("[", depth) + strings.Repeat("]", depth)
+}
+
+func requireJSONTooComplexDropped(t *testing.T, events []pipeline.Event, responses []appsec.AppsecTempResponse) {
+	t.Helper()
+
+	require.Len(t, responses, 1)
+	require.True(t, responses[0].InBandInterrupt)
+	require.Equal(t, appsec.BanRemediation, responses[0].Action)
+	require.Len(t, events, 2)
+	require.Equal(t, "protocol error: json_too_complex", events[1].Parsed["appsec_drop_reason"])
+	// Only the synthetic drop "rule": rule1 never saw foo, the body was not read that far.
+	require.Len(t, events[1].Appsec.MatchedRules, 1)
+	require.Equal(t, "protocol error: json_too_complex", events[1].Appsec.MatchedRules[0]["name"])
+}
+
+func requireRuleMatched(t *testing.T, events []pipeline.Event, responses []appsec.AppsecTempResponse) {
+	t.Helper()
+
+	require.Len(t, responses, 1)
+	require.True(t, responses[0].InBandInterrupt)
+	require.Len(t, events, 2)
+	require.Empty(t, events[1].Parsed["appsec_drop_reason"])
+	require.Equal(t, "test-rule", events[1].Appsec.MatchedRules[0]["msg"])
+}
+
+func requirePassed(t *testing.T, events []pipeline.Event, responses []appsec.AppsecTempResponse) {
+	t.Helper()
+
+	require.Len(t, responses, 1)
+	require.False(t, responses[0].InBandInterrupt)
+	require.Empty(t, events)
+}
+
+func TestAppsecProtocolErrorJSONTooComplex(t *testing.T) {
+	tests := []appsecRuleTest{
+		{
+			name:                "field after a body over the flattening budget is dropped",
+			expected_load_ok:    true,
+			inband_rules:        jsonFieldRule,
+			inband_native_rules: jsonBodyProcessor,
+			input_request:       jsonRequest(`{"d":` + nestedArrays(100) + `,` + jsonField + `}`),
+			output_asserts: func(events []pipeline.Event, responses []appsec.AppsecTempResponse, _ appsec.BodyResponse, statusCode int) {
+				requireJSONTooComplexDropped(t, events, responses)
+				require.Equal(t, http.StatusForbidden, statusCode)
+			},
+		},
+		{
+			name:                "field after a long name over the flattening budget is dropped",
+			expected_load_ok:    true,
+			inband_rules:        jsonFieldRule,
+			inband_native_rules: jsonBodyProcessor,
+			input_request:       jsonRequest(`{"` + strings.Repeat("k", 3000) + `":[1,2,3,4,5,6,7,8,9],` + jsonField + `}`),
+			output_asserts: func(events []pipeline.Event, responses []appsec.AppsecTempResponse, _ appsec.BodyResponse, _ int) {
+				requireJSONTooComplexDropped(t, events, responses)
+			},
+		},
+		{
+			name:                "field after a body over the depth limit is dropped",
+			expected_load_ok:    true,
+			inband_rules:        jsonFieldRule,
+			inband_native_rules: jsonBodyProcessor,
+			input_request:       jsonRequest(`{"d":` + nestedArrays(1100) + `,` + jsonField + `}`),
+			output_asserts: func(events []pipeline.Event, responses []appsec.AppsecTempResponse, _ appsec.BodyResponse, _ int) {
+				requireJSONTooComplexDropped(t, events, responses)
+			},
+		},
+		{
+			name:                "too complex body with no rules is dropped",
+			expected_load_ok:    true,
+			inband_native_rules: jsonBodyProcessor,
+			input_request:       jsonRequest(`{"d":` + nestedArrays(100) + `}`),
+			output_asserts: func(events []pipeline.Event, responses []appsec.AppsecTempResponse, _ appsec.BodyResponse, _ int) {
+				requireJSONTooComplexDropped(t, events, responses)
+			},
+		},
+		{
+			name:                "rule matching before the limit wins",
+			expected_load_ok:    true,
+			inband_rules:        jsonFieldRule,
+			inband_native_rules: jsonBodyProcessor,
+			input_request:       jsonRequest(`{` + jsonField + `,"d":` + nestedArrays(100) + `}`),
+			output_asserts: func(events []pipeline.Event, responses []appsec.AppsecTempResponse, _ appsec.BodyResponse, _ int) {
+				requireRuleMatched(t, events, responses)
+			},
+		},
+		{
+			name:                "nested body under the limits passes",
+			expected_load_ok:    true,
+			inband_rules:        jsonFieldRule,
+			inband_native_rules: jsonBodyProcessor,
+			input_request:       jsonRequest(`{"d":` + nestedArrays(60) + `,"foo":"harmless"}`),
+			output_asserts: func(events []pipeline.Event, responses []appsec.AppsecTempResponse, _ appsec.BodyResponse, _ int) {
+				requirePassed(t, events, responses)
+			},
+		},
+		{
+			name:                "invalid JSON is not json_too_complex",
+			expected_load_ok:    true,
+			inband_native_rules: jsonBodyProcessor,
+			input_request:       jsonRequest(`{"foo":`),
+			output_asserts: func(events []pipeline.Event, responses []appsec.AppsecTempResponse, _ appsec.BodyResponse, _ int) {
+				requirePassed(t, events, responses)
+			},
+		},
+		{
+			name:             "too complex body not read as JSON passes",
+			expected_load_ok: true,
+			input_request:    jsonRequest(`{"d":` + nestedArrays(100) + `}`),
+			output_asserts: func(events []pipeline.Event, responses []appsec.AppsecTempResponse, _ appsec.BodyResponse, _ int) {
+				requirePassed(t, events, responses)
+			},
+		},
+		{
+			name:                "allowed in pre_eval goes through WAF evaluation",
+			expected_load_ok:    true,
+			inband_rules:        jsonFieldRule,
+			inband_native_rules: jsonBodyProcessor,
+			pre_eval: []appsec.Hook{
+				{Filter: "1 == 1", Apply: []string{"AllowProtocolError(ProtocolErrorJSONTooComplex)"}},
+			},
+			input_request: jsonRequest(`{"d":` + nestedArrays(100) + `}`),
+			output_asserts: func(events []pipeline.Event, responses []appsec.AppsecTempResponse, _ appsec.BodyResponse, _ int) {
+				requirePassed(t, events, responses)
+			},
+		},
+		{
+			name:                "allowing another kind still drops",
+			expected_load_ok:    true,
+			inband_rules:        jsonFieldRule,
+			inband_native_rules: jsonBodyProcessor,
+			pre_eval: []appsec.Hook{
+				{Filter: "1 == 1", Apply: []string{"AllowProtocolError(ProtocolErrorTooManyArgs)"}},
+			},
+			input_request: jsonRequest(`{"d":` + nestedArrays(100) + `,` + jsonField + `}`),
+			output_asserts: func(events []pipeline.Event, responses []appsec.AppsecTempResponse, _ appsec.BodyResponse, _ int) {
+				requireJSONTooComplexDropped(t, events, responses)
 			},
 		},
 	}
