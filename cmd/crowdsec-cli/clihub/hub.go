@@ -229,7 +229,13 @@ func (cli *cliHub) update(ctx context.Context, withContent bool) error {
 
 	// older hubs have no data index: data files are then checked by content
 	dataUpdated, err := indexProvider.FetchDataIndex(ctx, true, log.StandardLogger())
-	if err != nil {
+
+	var notFound cwhub.NotFoundError
+
+	switch {
+	case errors.As(err, &notFound):
+		log.Debugf("the hub has no data index: %s", err)
+	case err != nil:
 		log.Warnf("could not update the hub data index: %s", err)
 	}
 

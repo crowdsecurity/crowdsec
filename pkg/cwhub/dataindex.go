@@ -272,6 +272,13 @@ func (d *Downloader) FetchDataIndex(ctx context.Context, force bool, logger *log
 		return false, d.writeMeta(resp.Header)
 	case http.StatusOK:
 	case http.StatusNotFound:
+		// a copy from another branch or URL would misclassify the files of this one
+		for _, f := range []string{d.DataIndexFile, d.metaPath()} {
+			if err := os.Remove(f); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return false, err
+			}
+		}
+
 		return false, NotFoundError{URL: url.String()}
 	default:
 		return false, downloader.BadHTTPCodeError{URL: url.String(), Code: resp.StatusCode}

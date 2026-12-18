@@ -341,3 +341,23 @@ func TestFetchDataIndexRevalidation(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, hub.requests, 4)
 }
+
+func TestDataIndexGoneFromHub(t *testing.T) {
+	hub := &fakeHub{files: map[string]string{}}
+	srv := httptest.NewServer(hub)
+	t.Cleanup(srv.Close)
+
+	// a copy left by another branch or URL, due for revalidation
+	file := filepath.Join(t.TempDir(), DataIndexFileName)
+	require.NoError(t, os.WriteFile(file, []byte(`{"format":1,"files":{"web/a.txt":{"latest":"`+sha("a")+`"}}}`), 0o644))
+	require.NoError(t, os.WriteFile(file+".meta", []byte(`{"fetched_at":"2020-01-01T00:00:00Z","max_age":1}`), 0o644))
+
+	d := &Downloader{URLTemplate: srv.URL + "/%s/%s", DataIndexFile: file}
+
+	idx, err := d.DataIndex(t.Context(), discardLogger())
+	require.Error(t, err)
+	require.Nil(t, idx)
+	require.Equal(t, []string{"GET /master/.data-index.json"}, hub.paths())
+	require.NoFileExists(t, file)
+	require.NoFileExists(t, file+".meta")
+}

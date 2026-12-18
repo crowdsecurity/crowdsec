@@ -255,6 +255,8 @@ teardown() {
     assert_output "Downloading $INDEX_PATH"
     rune -0 cscli hub update
     assert_output "Nothing to do, the hub index is up to date."
+    # no warning when the hub has no data index
+    refute_stderr
 
     # hub update must honor the --error flag to be silent in noop cron jobs
     rune -0 cscli hub update --error
