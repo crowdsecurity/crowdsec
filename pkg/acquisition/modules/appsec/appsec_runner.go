@@ -16,6 +16,7 @@ import (
 	"gopkg.in/tomb.v2"
 
 	"github.com/corazawaf/coraza/v3"
+	"github.com/corazawaf/coraza/v3/experimental/plugins/plugintypes"
 	corazatypes "github.com/corazawaf/coraza/v3/types"
 
 	"github.com/crowdsecurity/crowdsec/pkg/appsec"
@@ -216,7 +217,7 @@ func (r *AppsecRunner) processRequest(ctx context.Context, state *appsec.AppsecR
 	state.Tx.ProcessURI(request.URI, request.Method, request.Proto)
 
 	// Before phase 1, so no rule runs on a truncated ARGS_GET.
-	if r.dropOnTooManyArgs(state, request) {
+	if r.dropOnProtocolError(state, request, uriProtocolErrors) {
 		return nil
 	}
 
@@ -269,12 +270,7 @@ func (r *AppsecRunner) processRequest(ctx context.Context, state *appsec.AppsecR
 		return nil
 	}
 
-	// Coraza truncates ARGS_POST and runs phase 2 in the same call, so this can only come after.
-	if r.dropOnTooManyArgs(state, request) {
-		return nil
-	}
-
-	r.dropOnJSONTooComplex(state, request)
+	r.dropOnProtocolError(state, request, bodyProtocolErrors)
 
 	return nil
 }
@@ -287,19 +283,47 @@ func (r *AppsecRunner) dropProtocolError(state *appsec.AppsecRequestState, reque
 	}
 }
 
-// dropOnTooManyArgs drops the request if coraza discarded arguments over SecArgumentsLimit,
-// unless pre_eval allowed it. It reports whether the request was dropped.
-func (r *AppsecRunner) dropOnTooManyArgs(state *appsec.AppsecRequestState, request *appsec.ParsedRequest) bool {
-	if state.Tx.Variables().ArgumentsLimitReached().Get() != "1" || state.AllowedProtocolErrors[appsec.ProtocolErrorTooManyArgs] {
-		return false
+// protocolErrorDetector reports a protocol error coraza ran into while reading the request, after
+// which rules would not see all of it, or nil.
+type protocolErrorDetector func(plugintypes.TransactionVariables) *appsec.ProtocolError
+
+// uriProtocolErrors are checked once coraza has read the URI, before phase 1.
+var uriProtocolErrors = []protocolErrorDetector{
+	tooManyArgs,
+}
+
+// bodyProtocolErrors are checked once coraza has read the body. It truncates ARGS_POST and parses
+// the body in the same call that runs phase 2, so they can only be checked after it.
+var bodyProtocolErrors = []protocolErrorDetector{
+	tooManyArgs,
+	jsonTooComplex,
+	invalidMultipart,
+}
+
+// dropOnProtocolError drops the request on the first error the detectors find that pre_eval did
+// not allow. It reports whether the request was dropped.
+func (r *AppsecRunner) dropOnProtocolError(state *appsec.AppsecRequestState, request *appsec.ParsedRequest, detectors []protocolErrorDetector) bool {
+	vars := state.Tx.Variables()
+	for _, detect := range detectors {
+		if perr := detect(vars); perr != nil && !state.AllowedProtocolErrors[perr.Kind] {
+			r.dropProtocolError(state, request, perr)
+			return true
+		}
 	}
 
-	r.dropProtocolError(state, request, &appsec.ProtocolError{
+	return false
+}
+
+// tooManyArgs: coraza discarded arguments over SecArgumentsLimit.
+func tooManyArgs(vars plugintypes.TransactionVariables) *appsec.ProtocolError {
+	if vars.ArgumentsLimitReached().Get() != "1" {
+		return nil
+	}
+
+	return &appsec.ProtocolError{
 		Kind:   appsec.ProtocolErrorTooManyArgs,
 		Detail: "arguments over SecArgumentsLimit were not inspected",
-	})
-
-	return true
+	}
 }
 
 // jsonTooComplexErrors are the JSON body processor errors after which it stops reading the body.
@@ -308,25 +332,37 @@ var jsonTooComplexErrors = []string{
 	"max recursion reached while reading json object",
 }
 
-// dropOnJSONTooComplex drops the request if coraza stopped reading a JSON body because it was too
-// deep or too large once flattened, unless pre_eval allowed it.
-func (r *AppsecRunner) dropOnJSONTooComplex(state *appsec.AppsecRequestState, request *appsec.ParsedRequest) {
-	vars := state.Tx.Variables()
-	if vars.RequestBodyError().Get() != "1" || state.AllowedProtocolErrors[appsec.ProtocolErrorJSONTooComplex] {
-		return
+// jsonTooComplex: coraza stopped reading a JSON body because it was too deep or too large once
+// flattened.
+func jsonTooComplex(vars plugintypes.TransactionVariables) *appsec.ProtocolError {
+	if vars.RequestBodyError().Get() != "1" {
+		return nil
 	}
 
 	// REQBODY_ERROR_MSG is "<body processor>: <error>".
 	processor, msg, _ := strings.Cut(vars.RequestBodyErrorMsg().Get(), ": ")
 	if !strings.EqualFold(processor, "json") ||
 		!slices.ContainsFunc(jsonTooComplexErrors, func(e string) bool { return strings.HasPrefix(msg, e) }) {
-		return
+		return nil
 	}
 
-	r.dropProtocolError(state, request, &appsec.ProtocolError{
-		Kind:   appsec.ProtocolErrorJSONTooComplex,
-		Detail: msg,
-	})
+	return &appsec.ProtocolError{Kind: appsec.ProtocolErrorJSONTooComplex, Detail: msg}
+}
+
+// invalidMultipart: coraza found a multipart body malformed. It stops at the first bad part, so
+// the parts after it were never inspected; the other malformations it flags are ones a backend
+// may parse differently.
+func invalidMultipart(vars plugintypes.TransactionVariables) *appsec.ProtocolError {
+	if vars.MultipartStrictError().Get() != "1" {
+		return nil
+	}
+
+	detail := "malformed multipart body"
+	if vars.RequestBodyError().Get() == "1" {
+		detail = vars.RequestBodyErrorMsg().Get()
+	}
+
+	return &appsec.ProtocolError{Kind: appsec.ProtocolErrorInvalidMultipart, Detail: detail}
 }
 
 func (r *AppsecRunner) ProcessInBandRules(ctx context.Context, state *appsec.AppsecRequestState, request *appsec.ParsedRequest) error {
