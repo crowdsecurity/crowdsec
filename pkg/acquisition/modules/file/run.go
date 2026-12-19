@@ -286,6 +286,12 @@ func (s *Source) setupTailForFile(file string, out chan pipeline.Event, seekEnd 
 	s.tails[file] = true
 	s.tailMapMutex.Unlock()
 
+	// Create the series at zero so an open file with no lines yet
+	// still shows in acquisition metrics.
+	if s.metricsLevel != metrics.AcquisitionMetricsLevelNone {
+		metrics.FileDatasourceLinesRead.With(prometheus.Labels{"source": file, "datasource_type": ModuleName, "acquis_type": s.config.Labels["type"]})
+	}
+
 	t.Go(func() error {
 		defer trace.ReportPanic()
 		return s.tailFile(out, t, tail)
@@ -394,6 +400,10 @@ func (s *Source) readFile(ctx context.Context, filename string, out chan pipelin
 	} else {
 		scanner = bufio.NewScanner(fd)
 	}
+
+	// Create the series at zero so an opened file with no lines
+	// still shows in acquisition metrics.
+	metrics.FileDatasourceLinesRead.With(prometheus.Labels{"source": filename, "datasource_type": ModuleName, "acquis_type": s.config.Labels["type"]})
 
 	scanner.Split(bufio.ScanLines)
 
