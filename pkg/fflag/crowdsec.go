@@ -15,6 +15,8 @@ var (
 	Re2RegexpInfileSupport = &Feature{Name: "re2_regexp_in_file_support", Description: "Enable RE2 support for RegexpInFile expr helper"}
 	// Disable the GROK literal pre-filter optimization.
 	GrokDisableLiteralPrefilter = &Feature{Name: "grok_disable_literal_prefilter", Description: "Disable the GROK literal pre-filter optimization"}
+	// Cache the results of value-based enrichers (GeoIP, reverse DNS).
+	EnricherCache = &Feature{Name: "enricher_cache", Description: "Cache the results of value-based enrichers (GeoIP, reverse DNS) for a short TTL"}
 	PProfBlockProfile           = &Feature{Name: "pprof_block_profile", Description: "Enable pprof block/mutex profiling. Do not use unless instructed by CrowdSec support"}
 )
 
@@ -37,6 +39,10 @@ func RegisterAllFeatures() error {
 	}
 
 	if err := Crowdsec.RegisterFeature(GrokDisableLiteralPrefilter); err != nil {
+		return err
+	}
+
+	if err := Crowdsec.RegisterFeature(EnricherCache); err != nil {
 		return err
 	}
 

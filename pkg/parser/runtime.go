@@ -161,10 +161,10 @@ func (rs *RuntimeStatic) Apply(event *pipeline.Event, enrichFunctions EnricherCt
 	case rs.Config.Method != "":
 		processed := false
 		/*still way too hackish, but : inject all the results in enriched, and */
-		if enricherPlugin, ok := enrichFunctions.Registered[rs.Config.Method]; ok {
+		if _, ok := enrichFunctions.Registered[rs.Config.Method]; ok {
 			logger.Tracef("Found method '%s'", rs.Config.Method)
 
-			ret, err := enricherPlugin.EnrichFunc(value, event, logger.WithField("method", rs.Config.Method))
+			ret, err := enrichFunctions.Enrich(rs.Config.Method, value, event, logger.WithField("method", rs.Config.Method))
 			if err != nil {
 				logger.Errorf("method '%s' returned an error : %v", rs.Config.Method, err)
 			}
