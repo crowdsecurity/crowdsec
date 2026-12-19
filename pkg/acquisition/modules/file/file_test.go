@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+	dto "github.com/prometheus/client_model/go"
 	log "github.com/sirupsen/logrus"
 	"github.com/sirupsen/logrus/hooks/test"
 	"github.com/stretchr/testify/assert"
@@ -680,6 +682,78 @@ func TestLiveAcquisitionPartialLine(t *testing.T) {
 			}
 
 			require.Equal(t, tc.expected, got)
+		})
+	}
+}
+
+// linesReadSeries returns the value of the cs_filesource_hits_total series
+// for source, without creating it (With/WithLabelValues would).
+func linesReadSeries(source string) (float64, bool) {
+	ch := make(chan prometheus.Metric, 100)
+	go func() {
+		metrics.FileDatasourceLinesRead.Collect(ch)
+		close(ch)
+	}()
+
+	for m := range ch {
+		var pb dto.Metric
+		if err := m.Write(&pb); err != nil {
+			continue
+		}
+
+		for _, pair := range pb.GetLabel() {
+			if pair.GetName() == "source" && pair.GetValue() == source {
+				return pb.GetCounter().GetValue(), true
+			}
+		}
+	}
+
+	return 0, false
+}
+
+// An opened file must show up in acquisition metrics even before any line
+// is read, so a silent source is visible when debugging.
+func TestLinesReadCounterInitializedOnOpen(t *testing.T) {
+	tests := []struct {
+		name         string
+		mode         string
+		metricsLevel metrics.AcquisitionMetricsLevel
+		wantSeries   bool
+	}{
+		{name: "tail", mode: "tail", metricsLevel: metrics.AcquisitionMetricsLevelFull, wantSeries: true},
+		{name: "cat", mode: "cat", metricsLevel: metrics.AcquisitionMetricsLevelFull, wantSeries: true},
+		{name: "tail metrics disabled", mode: "tail", metricsLevel: metrics.AcquisitionMetricsLevelNone, wantSeries: false},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			testFile := filepath.Join(t.TempDir(), "empty.log")
+			require.NoError(t, os.WriteFile(testFile, nil, 0o644))
+
+			config := fmt.Sprintf("mode: %s\nfilename: '%s'\nlabels:\n  type: testtype", tc.mode, testFile)
+
+			f := fileacquisition.Source{}
+			require.NoError(t, f.Configure(t.Context(), []byte(config), log.NewEntry(log.New()), tc.metricsLevel))
+
+			out := make(chan pipeline.Event, 100)
+
+			if tc.mode == "cat" {
+				require.NoError(t, f.OneShot(t.Context(), out))
+			} else {
+				tomb := tomb.Tomb{}
+				require.NoError(t, f.StreamingAcquisition(t.Context(), out, &tomb))
+				t.Cleanup(func() { tomb.Kill(nil) })
+				require.True(t, f.IsTailing(testFile))
+			}
+
+			require.Empty(t, out)
+
+			value, ok := linesReadSeries(testFile)
+			require.Equal(t, tc.wantSeries, ok, "series for %s", testFile)
+
+			if tc.wantSeries {
+				require.InDelta(t, 0, value, 0)
+			}
 		})
 	}
 }
