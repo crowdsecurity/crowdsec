@@ -59,17 +59,27 @@ func PrometheusBouncersMiddleware(c *gin.Context) {
 
 func PrometheusMiddleware(c *gin.Context) {
 	startTime := time.Now()
+	endpoint := c.FullPath()
 
-	metrics.LapiRouteHits.With(prometheus.Labels{
-		"route":   cmp.Or(c.FullPath(), "invalid-endpoint"),
-		"method": c.Request.Method,
-	}).Inc()
+	// Unmatched requests (scanners probing random paths) are not recorded:
+	// they are not LAPI traffic and would only add noise to the metrics.
+	if endpoint != "" {
+		metrics.LapiRouteHits.With(prometheus.Labels{
+			"route":  endpoint,
+			"method": c.Request.Method,
+		}).Inc()
+	}
+
 	c.Next()
+
+	if endpoint == "" {
+		return
+	}
 
 	elapsed := time.Since(startTime)
 	metrics.LapiResponseTime.With(
 		prometheus.Labels{
-			"method": c.Request.Method,
-			"endpoint": c.FullPath(),
+			"method":   c.Request.Method,
+			"endpoint": endpoint,
 		}).Observe(elapsed.Seconds())
 }
