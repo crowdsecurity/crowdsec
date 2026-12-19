@@ -73,8 +73,9 @@ func CheckPerms(path string) error {
 		return fmt.Errorf("while getting current user: %w", err)
 	}
 
-	currentUserSid, _, _, err := windows.LookupSID("", currentUser.Username)
-
+	// Uid is the token's SID. Username can't be looked up back: as LocalSystem it is the
+	// machine account (WORKGROUP\HOST$), which does not exist outside a domain.
+	currentUserSid, err := windows.StringToSid(currentUser.Uid)
 	if err != nil {
 		return fmt.Errorf("while looking up current user sid: %w", err)
 	}
