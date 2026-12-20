@@ -21,6 +21,9 @@ type Client struct {
 	Log     logging.ExtLogger
 	Type    string
 	WalMode *bool
+	// driver is the underlying SQL driver, for queries that the ent builders
+	// can't express (e.g. grouping by a column of a joined table).
+	driver *entsql.Driver
 	// imports hold the read lock; the flush job takes it exclusively.
 	flushGuard       sync.RWMutex
 	decisionBulkSize int
@@ -125,6 +128,7 @@ func NewClient(ctx context.Context, config *csconfig.DatabaseCfg, logger *log.En
 		Log:              logger,
 		Type:             config.Type,
 		WalMode:          config.UseWal,
+		driver:           drv,
 		decisionBulkSize: config.DecisionBulkSize,
 	}, nil
 }

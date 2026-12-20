@@ -12,7 +12,9 @@ import (
 
 	"github.com/crowdsecurity/crowdsec/pkg/csnet"
 	"github.com/crowdsecurity/crowdsec/pkg/database/ent"
+	"github.com/crowdsecurity/crowdsec/pkg/database/ent/alert"
 	"github.com/crowdsecurity/crowdsec/pkg/database/ent/decision"
+	"github.com/crowdsecurity/crowdsec/pkg/database/ent/machine"
 )
 
 const decisionDeleteBulkSize = 2000 // bulk expire/delete batch; matches csconfig.maxDecisionBulkSize used for inserts
@@ -22,6 +24,7 @@ type DecisionsByScenario struct {
 	Count    int
 	Origin   string
 	Type     string
+	Machine  string
 }
 
 func (c *Client) QueryAllDecisionsWithFilters(ctx context.Context, now time.Time, filter map[string][]string) ([]*ent.Decision, error) {
@@ -100,26 +103,83 @@ func (c *Client) QueryExpiredDecisionsWithFilters(ctx context.Context, now time.
 	return data, nil
 }
 
+// QueryDecisionCountByScenario returns the number of active decisions grouped by
+// scenario, origin, type and the machine that owns the alert they come from.
+// The machine is resolved by a join in SQL rather than one lookup per decision:
+// this runs on every Prometheus scrape, so the result must stay one row per group.
 func (c *Client) QueryDecisionCountByScenario(ctx context.Context) ([]*DecisionsByScenario, error) {
-	query := c.Ent.Decision.Query().Where(
-		decision.UntilGT(time.Now().UTC()),
-	)
+	selector := decisionCountByMachineSelector(c.driver.Dialect(), time.Now().UTC())
 
-	query, err := applyDecisionFilter(query, make(map[string][]string))
-	if err != nil {
+	var rows []struct {
+		Scenario string
+		Origin   string
+		Type     string
+		Machine  sql.NullString `json:"machine_id"`
+		Count    int
+	}
+
+	query, args := selector.Query()
+	sqlRows := &sql.Rows{}
+
+	if err := c.driver.Query(ctx, query, args, sqlRows); err != nil {
 		c.Log.Warningf("QueryDecisionCountByScenario : %s", err)
 		return nil, fmt.Errorf("count all decisions with filters: %w", QueryFail)
 	}
 
-	var r []*DecisionsByScenario
+	defer sqlRows.Close()
 
-	err = query.GroupBy(decision.FieldScenario, decision.FieldOrigin, decision.FieldType).Aggregate(ent.Count()).Scan(ctx, &r)
-	if err != nil {
+	if err := sql.ScanSlice(sqlRows, &rows); err != nil {
 		c.Log.Warningf("QueryDecisionCountByScenario : %s", err)
 		return nil, fmt.Errorf("count all decisions with filters: %w", QueryFail)
 	}
 
-	return r, nil
+	result := make([]*DecisionsByScenario, 0, len(rows))
+	for _, row := range rows {
+		result = append(result, &DecisionsByScenario{
+			Scenario: row.Scenario,
+			Origin:   row.Origin,
+			Type:     row.Type,
+			Machine:  row.Machine.String,
+			Count:    row.Count,
+		})
+	}
+
+	return result, nil
+}
+
+// decisionCountByMachineSelector builds the grouped query counting active
+// decisions per scenario, origin, type and the machine owning the alert.
+// LEFT JOINs keep decisions whose alert has no machine; they group under NULL.
+func decisionCountByMachineSelector(dialectName string, now time.Time) *sql.Selector {
+	dialect := sql.Dialect(dialectName)
+	decisions := dialect.Table(decision.Table).As("d")
+	alerts := dialect.Table(alert.Table).As("a")
+	machines := dialect.Table(machine.Table).As("m")
+
+	return dialect.
+		Select(
+			decisions.C(decision.FieldScenario),
+			decisions.C(decision.FieldOrigin),
+			decisions.C(decision.FieldType),
+			machines.C(machine.FieldMachineId),
+			sql.Count("*"),
+		).
+		From(decisions).
+		LeftJoin(alerts).On(decisions.C(alert.DecisionsColumn), alerts.C(alert.FieldID)).
+		LeftJoin(machines).On(alerts.C(alert.OwnerColumn), machines.C(machine.FieldID)).
+		Where(
+			// same conditions as applyDecisionFilter with an empty filter
+			sql.And(
+				sql.GT(decisions.C(decision.FieldUntil), now),
+				sql.EQ(decisions.C(decision.FieldSimulated), false),
+			),
+		).
+		GroupBy(
+			decisions.C(decision.FieldScenario),
+			decisions.C(decision.FieldOrigin),
+			decisions.C(decision.FieldType),
+			machines.C(machine.FieldMachineId),
+		)
 }
 
 func (c *Client) QueryDecisionWithFilter(ctx context.Context, filter map[string][]string) ([]*ent.Decision, error) {
