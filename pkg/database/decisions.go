@@ -385,7 +385,9 @@ func (c *Client) ExpireDecisionByID(ctx context.Context, decisionID int) (int, [
 	return count, toUpdate, err
 }
 
-func (c *Client) CountDecisionsByValue(ctx context.Context, value string, since *time.Time, onlyActive bool) (int, error) {
+// CountDecisionsByValue counts the decisions whose range contains value. A nil scenario or since
+// does not filter on it.
+func (c *Client) CountDecisionsByValue(ctx context.Context, value string, scenario *string, since *time.Time, onlyActive bool) (int, error) {
 	rng, err := csnet.NewRange(value)
 	if err != nil {
 		return 0, fmt.Errorf("unable to convert '%s' to int: %w", value, err)
@@ -397,6 +399,10 @@ func (c *Client) CountDecisionsByValue(ctx context.Context, value string, since 
 	decisions, err = decisionIPFilter(decisions, contains, rng)
 	if err != nil {
 		return 0, fmt.Errorf("fail to apply StartIpEndIpFilter: %w", err)
+	}
+
+	if scenario != nil {
+		decisions = decisions.Where(decision.ScenarioEQ(*scenario))
 	}
 
 	if since != nil {
@@ -415,7 +421,9 @@ func (c *Client) CountDecisionsByValue(ctx context.Context, value string, since 
 	return count, nil
 }
 
-func (c *Client) GetActiveDecisionsTimeLeftByValue(ctx context.Context, decisionValue string) (time.Duration, error) {
+// GetActiveDecisionsTimeLeftByValue returns the time left on the longest active decision whose
+// range contains value, 0 when there is none. A nil scenario does not filter on it.
+func (c *Client) GetActiveDecisionsTimeLeftByValue(ctx context.Context, decisionValue string, scenario *string) (time.Duration, error) {
 	rng, err := csnet.NewRange(decisionValue)
 	if err != nil {
 		return 0, fmt.Errorf("unable to convert '%s' to int: %w", decisionValue, err)
@@ -429,6 +437,10 @@ func (c *Client) GetActiveDecisionsTimeLeftByValue(ctx context.Context, decision
 	decisions, err = decisionIPFilter(decisions, contains, rng)
 	if err != nil {
 		return 0, fmt.Errorf("fail to apply StartIpEndIpFilter: %w", err)
+	}
+
+	if scenario != nil {
+		decisions = decisions.Where(decision.ScenarioEQ(*scenario))
 	}
 
 	decisions = decisions.Order(ent.Desc(decision.FieldUntil))

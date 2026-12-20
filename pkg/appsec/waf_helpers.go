@@ -13,6 +13,11 @@ import (
 	"github.com/crowdsecurity/crowdsec/pkg/pipeline"
 )
 
+// requestCtxVar names the env variable expr.WithContext injects as the hidden
+// first argument of helpers registered with expr.Function. Underscore-prefixed
+// because it is wiring: rules never write it.
+const requestCtxVar = "_request_ctx"
+
 // parseLogVerbosity maps an optional expr-side verbosity argument
 // ("minimal", "info", "verbose") to a FingerprintLogVerbosity. Empty /
 // missing returns FingerprintLogInfo (the default tier). Unknown values
@@ -84,11 +89,13 @@ func GetOnLoadEnv(w *AppsecRuntimeConfig) map[string]interface{} {
 		"RegisterAPISchemaBodyDecoder": w.RegisterAPISchemaBodyDecoder,
 		"SetMaxBodySize":               w.SetMaxBodySize,
 		"SetBodySizeExceededAction":    w.SetBodySizeExceededAction,
+		"SetBodyDecompression":         w.SetBodyDecompression,
+		"SetArgumentsLimit":            w.SetArgumentsLimit,
 	}
 }
 
 func GetPreEvalEnv(ctx context.Context, w *AppsecRuntimeConfig, state *AppsecRequestState, request *ParsedRequest) map[string]interface{} {
-	return map[string]interface{}{
+	env := map[string]interface{}{
 		"IsInBand":                request.IsInBand,
 		"IsOutBand":               request.IsOutBand,
 		"req":                     request.HTTPRequest,
@@ -103,9 +110,9 @@ func GetPreEvalEnv(ctx context.Context, w *AppsecRuntimeConfig, state *AppsecReq
 		"SkipProcessing":          func(reason string) error { return w.SkipProcessing(state, request, reason) },
 		"SetChallengeBody":        func(body string) error { return w.SetChallengeBody(state, body) },
 		"SetChallengeCookie":      func(cookie cookie.AppsecCookie) error { return w.SetChallengeCookie(state, cookie) },
-		"SetRemediationByTag":     w.SetActionByTag,
-		"SetRemediationByID":      w.SetActionByID,
-		"SetRemediationByName":    w.SetActionByName,
+		"SetRemediationByTag":     func(tag string, action string) error { return w.SetRequestActionByTag(state, tag, action) },
+		"SetRemediationByID":      func(id int, action string) error { return w.SetRequestActionByID(state, id, action) },
+		"SetRemediationByName":    func(name string, action string) error { return w.SetRequestActionByName(state, name, action) },
 		"SetRemediation": func(action string) error {
 			state.PendingAction = &action
 			return nil
@@ -121,6 +128,9 @@ func GetPreEvalEnv(ctx context.Context, w *AppsecRuntimeConfig, state *AppsecReq
 		"SetChallengeDifficulty": func(level string) error {
 			return w.SetChallengeDifficultyPerRequest(state, level)
 		},
+		"SetChallengeTitle":       state.ChallengePage.SetTitle,
+		"SetChallengeMeta":        state.ChallengePage.SetMeta,
+		"SetChallengeTemplateVar": state.ChallengePage.SetVar,
 		"GrantChallengeCookie": func(reason string, ttl ...string) error {
 			ttlOverride, err := parseChallengeCookieTTLArg(ttl)
 			if err != nil {
@@ -134,8 +144,10 @@ func GetPreEvalEnv(ctx context.Context, w *AppsecRuntimeConfig, state *AppsecReq
 			return w.ValidateRequestWithSchema(ctx, state, request, ref)
 		},
 		"DisableBodyInspection":  func() error { return w.DisableBodyInspection(state) },
+		"ProtocolErrors":         request.ProtocolErrorKinds(),
+		"AllowProtocolError":     func(kind string) error { return w.AllowProtocolError(state, ProtocolErrorKind(kind)) },
 		"ExemptFromChallenge":    func(reason string) error { return w.ExemptFromChallenge(state, request, reason) },
-		scoreCtxVar:              withScoreBinding(ctx, w, state),
+		requestCtxVar:            withRequestBinding(withScoreBinding(ctx, w, state), w, state, request),
 		"SetRequestScore":        func(points int, category string) error { return w.SetRequestScore(state, points, category) },
 		"RequestScore":           func() int { return state.RequestScore.Total() },
 		"RequestScoreFor":        func(category string) int { return state.RequestScore.For(category) },
@@ -143,6 +155,13 @@ func GetPreEvalEnv(ctx context.Context, w *AppsecRuntimeConfig, state *AppsecReq
 		"RequestScoreReasons":    func() []string { return state.RequestScore.Reasons() },
 		"RequestScoreDetail":     func() string { return state.RequestScore.String() },
 	}
+
+	// Constants, so hooks write AllowProtocolError(ProtocolErrorMalformedURI) and a typo fails at load time.
+	for name, kind := range protocolErrorKinds {
+		env[name] = string(kind)
+	}
+
+	return env
 }
 
 func GetPostEvalEnv(ctx context.Context, w *AppsecRuntimeConfig, state *AppsecRequestState, request *ParsedRequest) map[string]interface{} {
@@ -157,6 +176,9 @@ func GetPostEvalEnv(ctx context.Context, w *AppsecRuntimeConfig, state *AppsecRe
 		"SetChallengeDifficulty": func(level string) error {
 			return w.SetChallengeDifficultyPerRequest(state, level)
 		},
+		"SetChallengeTitle":       state.ChallengePage.SetTitle,
+		"SetChallengeMeta":        state.ChallengePage.SetMeta,
+		"SetChallengeTemplateVar": state.ChallengePage.SetVar,
 		"GrantChallengeCookie": func(reason string, ttl ...string) error {
 			ttlOverride, err := parseChallengeCookieTTLArg(ttl)
 			if err != nil {
@@ -171,7 +193,7 @@ func GetPostEvalEnv(ctx context.Context, w *AppsecRuntimeConfig, state *AppsecRe
 		"hook_vars":               state.HookVars,
 		"HasValidChallengeCookie": state.HasValidChallengeCookie,
 		"ExemptFromChallenge":     func(reason string) error { return w.ExemptFromChallenge(state, request, reason) },
-		scoreCtxVar:               withScoreBinding(ctx, w, state),
+		requestCtxVar:             withScoreBinding(ctx, w, state),
 		"SetRequestScore":         func(points int, category string) error { return w.SetRequestScore(state, points, category) },
 		"RequestScore":            func() int { return state.RequestScore.Total() },
 		"RequestScoreFor":         func(category string) int { return state.RequestScore.For(category) },
@@ -202,6 +224,9 @@ func GetOnChallengeEnv(ctx context.Context, w *AppsecRuntimeConfig, state *Appse
 		"SetChallengeDifficulty": func(level string) error {
 			return w.SetChallengeDifficultyPerRequest(state, level)
 		},
+		"SetChallengeTitle":       state.ChallengePage.SetTitle,
+		"SetChallengeMeta":        state.ChallengePage.SetMeta,
+		"SetChallengeTemplateVar": state.ChallengePage.SetVar,
 
 		// EvaluateMismatches: aggregate fingerprint mismatch report. First
 		// call per request computes the report, caches it on state, and
@@ -216,7 +241,7 @@ func GetOnChallengeEnv(ctx context.Context, w *AppsecRuntimeConfig, state *Appse
 		"EvaluateMismatches": func() *challenge.MismatchReport {
 			return w.EvaluateMismatches(state, request)
 		},
-		scoreCtxVar:              withScoreBinding(ctx, w, state),
+		requestCtxVar:            withScoreBinding(ctx, w, state),
 		"SetRequestScore":        func(points int, category string) error { return w.SetRequestScore(state, points, category) },
 		"RequestScore":           func() int { return state.RequestScore.Total() },
 		"RequestScoreFor":        func(category string) int { return state.RequestScore.For(category) },
@@ -263,13 +288,13 @@ func GetOnChallengeSubmitEnv(ctx context.Context, w *AppsecRuntimeConfig, state 
 			// nil-safe so an unexpected nil here is a no-op rather than
 			// a panic.
 			state.Fingerprint.LogRejected(
-				withRequestScore(w.Logger, state),
+				withRequestScore(w.requestLogger(state), state),
 				log.InfoLevel,
 				request.ClientIP,
 				request.RemoteAddrNormalized,
 				state.SubmissionRejection.Reason,
 				"on_challenge_submit rejected",
-				parseLogVerbosity(w.Logger, verbosity),
+				parseLogVerbosity(w.requestLogger(state), verbosity),
 			)
 			// Terminal: halt later on_challenge_submit rules so a `filter: "true"`
 			// `LogAccepted` can't fire for an already-rejected submission.
@@ -299,12 +324,12 @@ func GetOnChallengeSubmitEnv(ctx context.Context, w *AppsecRuntimeConfig, state 
 		// authored accept point is on a real challenge submission.
 		"LogAccepted": func(msg string, verbosity ...string) error {
 			state.Fingerprint.LogAccepted(
-				withRequestScore(w.Logger, state),
+				withRequestScore(w.requestLogger(state), state),
 				log.InfoLevel,
 				request.ClientIP,
 				request.RemoteAddrNormalized,
 				msg,
-				parseLogVerbosity(w.Logger, verbosity),
+				parseLogVerbosity(w.requestLogger(state), verbosity),
 			)
 			return nil
 		},
@@ -331,7 +356,7 @@ func GetOnChallengeSubmitEnv(ctx context.Context, w *AppsecRuntimeConfig, state 
 		"DumpFingerprint": func(label string) string {
 			return DumpFingerprint(w.FingerprintDumpDir, label, state.Fingerprint, request)
 		},
-		scoreCtxVar:              withScoreBinding(ctx, w, state),
+		requestCtxVar:            withScoreBinding(ctx, w, state),
 		"SetRequestScore":        func(points int, category string) error { return w.SetRequestScore(state, points, category) },
 		"RequestScore":           func() int { return state.RequestScore.Total() },
 		"RequestScoreFor":        func(category string) int { return state.RequestScore.For(category) },
@@ -362,7 +387,7 @@ func GetOnMatchEnv(ctx context.Context, w *AppsecRuntimeConfig, state *AppsecReq
 		"AppsecCookie":            cookie.NewAppsecCookie,
 		"ExemptFromChallenge":     func(reason string) error { return w.ExemptFromChallenge(state, request, reason) },
 		"HasValidChallengeCookie": state.HasValidChallengeCookie,
-		scoreCtxVar:               withScoreBinding(ctx, w, state),
+		requestCtxVar:             withScoreBinding(ctx, w, state),
 		"SetRequestScore":         func(points int, category string) error { return w.SetRequestScore(state, points, category) },
 		"RequestScore":            func() int { return state.RequestScore.Total() },
 		"RequestScoreFor":         func(category string) int { return state.RequestScore.For(category) },

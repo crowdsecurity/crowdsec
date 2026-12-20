@@ -83,19 +83,19 @@ func GetExprOptions(ctx map[string]any) []expr.Option {
 func GeoIPInit(datadir string) error {
 	var err error
 
-	geoIPCityReader, err = geoip2.Open(filepath.Join(datadir, "GeoLite2-City.mmdb"))
+	geoIPCityReader, err = openGeoIP2(filepath.Join(datadir, "GeoLite2-City.mmdb"))
 	if err != nil {
 		log.Errorf("unable to open GeoLite2-City.mmdb : %s", err)
 		return err
 	}
 
-	geoIPASNReader, err = geoip2.Open(filepath.Join(datadir, "GeoLite2-ASN.mmdb"))
+	geoIPASNReader, err = openGeoIP2(filepath.Join(datadir, "GeoLite2-ASN.mmdb"))
 	if err != nil {
 		log.Errorf("unable to open GeoLite2-ASN.mmdb : %s", err)
 		return err
 	}
 
-	geoIPRangeReader, err = maxminddb.Open(filepath.Join(datadir, "GeoLite2-ASN.mmdb"))
+	geoIPRangeReader, err = openMMDB(filepath.Join(datadir, "GeoLite2-ASN.mmdb"))
 	if err != nil {
 		log.Errorf("unable to open GeoLite2-ASN.mmdb : %s", err)
 		return err
@@ -768,7 +768,18 @@ func KeyExists(params ...any) (any, error) {
 	return ok, nil
 }
 
-// func GetDecisionsCount(value string) int {
+// optionalString returns params[i] when the expression passed it, nil otherwise.
+func optionalString(params []any, i int) *string {
+	if len(params) <= i {
+		return nil
+	}
+
+	s := params[i].(string)
+
+	return &s
+}
+
+// func GetDecisionsCount(value string, [scenario string]) int {
 func GetDecisionsCount(params ...any) (any, error) {
 	value := params[0].(string)
 
@@ -779,7 +790,7 @@ func GetDecisionsCount(params ...any) (any, error) {
 
 	ctx := context.TODO()
 
-	count, err := dbClient.CountDecisionsByValue(ctx, value, nil, false)
+	count, err := dbClient.CountDecisionsByValue(ctx, value, optionalString(params, 1), nil, false)
 	if err != nil {
 		log.Errorf("Failed to get decisions count from value '%s'", value)
 		return 0, nil //nolint:nilerr // This helper did not return an error before the move to expr.Function, we keep this behavior for backward compatibility
@@ -788,7 +799,7 @@ func GetDecisionsCount(params ...any) (any, error) {
 	return count, nil
 }
 
-// func GetDecisionsSinceCount(value string, since string) int {
+// func GetDecisionsSinceCount(value string, since string, [scenario string]) int {
 func GetDecisionsSinceCount(params ...any) (any, error) {
 	value := params[0].(string)
 	since := params[1].(string)
@@ -807,7 +818,7 @@ func GetDecisionsSinceCount(params ...any) (any, error) {
 	ctx := context.TODO()
 	sinceTime := time.Now().UTC().Add(-sinceDuration)
 
-	count, err := dbClient.CountDecisionsByValue(ctx, value, &sinceTime, false)
+	count, err := dbClient.CountDecisionsByValue(ctx, value, optionalString(params, 2), &sinceTime, false)
 	if err != nil {
 		log.Errorf("Failed to get decisions count from value '%s'", value)
 		return 0, nil //nolint:nilerr // This helper did not return an error before the move to expr.Function, we keep this behavior for backward compatibility
@@ -816,6 +827,7 @@ func GetDecisionsSinceCount(params ...any) (any, error) {
 	return count, nil
 }
 
+// func GetActiveDecisionsCount(value string, [scenario string]) int {
 func GetActiveDecisionsCount(params ...any) (any, error) {
 	value := params[0].(string)
 
@@ -826,7 +838,7 @@ func GetActiveDecisionsCount(params ...any) (any, error) {
 
 	ctx := context.TODO()
 
-	count, err := dbClient.CountDecisionsByValue(ctx, value, nil, true)
+	count, err := dbClient.CountDecisionsByValue(ctx, value, optionalString(params, 1), nil, true)
 	if err != nil {
 		log.Errorf("Failed to get active decisions count from value '%s'", value)
 		return 0, err
@@ -835,6 +847,7 @@ func GetActiveDecisionsCount(params ...any) (any, error) {
 	return count, nil
 }
 
+// func GetActiveDecisionsTimeLeft(value string, [scenario string]) time.Duration {
 func GetActiveDecisionsTimeLeft(params ...any) (any, error) {
 	value := params[0].(string)
 
@@ -845,7 +858,7 @@ func GetActiveDecisionsTimeLeft(params ...any) (any, error) {
 
 	ctx := context.TODO()
 
-	timeLeft, err := dbClient.GetActiveDecisionsTimeLeftByValue(ctx, value)
+	timeLeft, err := dbClient.GetActiveDecisionsTimeLeftByValue(ctx, value, optionalString(params, 1))
 	if err != nil {
 		log.Errorf("Failed to get active decisions time left from value '%s'", value)
 		return 0, err

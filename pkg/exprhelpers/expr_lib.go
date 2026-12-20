@@ -270,6 +270,7 @@ var exprFuncs = []exprCustomFunc{
 		function: GetDecisionsCount,
 		signature: []any{
 			new(func(string) int),
+			new(func(string, string) int),
 		},
 	},
 	{
@@ -277,6 +278,7 @@ var exprFuncs = []exprCustomFunc{
 		function: GetActiveDecisionsCount,
 		signature: []any{
 			new(func(string) int),
+			new(func(string, string) int),
 		},
 	},
 	{
@@ -284,6 +286,7 @@ var exprFuncs = []exprCustomFunc{
 		function: GetActiveDecisionsTimeLeft,
 		signature: []any{
 			new(func(string) time.Duration),
+			new(func(string, string) time.Duration),
 		},
 	},
 	{
@@ -291,6 +294,7 @@ var exprFuncs = []exprCustomFunc{
 		function: GetDecisionsSinceCount,
 		signature: []any{
 			new(func(string, string) int),
+			new(func(string, string, string) int),
 		},
 	},
 	{
