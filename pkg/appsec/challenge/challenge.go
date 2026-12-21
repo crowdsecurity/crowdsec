@@ -127,14 +127,19 @@ type ChallengeRuntime struct {
 	r             wazero.Runtime
 	obfuscatorMod wazero.CompiledModule
 
-	// preWarmCancel stops the background dynamicModulePreWarmer. The pre-warmer
-	// runs under a context Close() can cancel rather than the constructor ctx,
-	// because on reload the process ctx outlives the runtime — without this the
-	// old goroutine would tick forever against a closed runtime. Nil for runtimes
-	// built without the pre-warmer (e.g. in tests). Close() cancels before
-	// closing the runtime, so a teardown-time obfuscation error is always paired
-	// with a canceled ctx and the pre-warmer suppresses its warning.
+	// wasmMu keeps Close() from freeing wazero memory while ObfuscateJS is
+	// still executing compiled WASM. ObfuscateJS holds RLock; Close() closes
+	// closeCh (rejecting new calls), waits for preWarmDone, then acquires Lock
+	// before closing r.
+	wasmMu    sync.RWMutex
+	closed    bool
+	closeOnce sync.Once
+	closeCh   chan struct{}
+
+	// preWarmCancel stops the background dynamicModulePreWarmer and preWarmDone
+	// closes when it exits. Both are nil when built withoutPreWarm (tests).
 	preWarmCancel context.CancelFunc
+	preWarmDone   chan struct{}
 
 	// challengeCode is the build-time-obfuscated challenge crypto/glue code,
 	// decompressed once at startup from initial_bundle.js.gz and injected inline
@@ -568,6 +573,7 @@ func NewChallengeRuntime(ctx context.Context, opts ...Option) (*ChallengeRuntime
 	challengeRuntime := &ChallengeRuntime{
 		r:                  r,
 		obfuscatorMod:      compiledMod,
+		closeCh:            make(chan struct{}),
 		powDifficulty:      defaultPowDifficulty,
 		keys:               keys,
 		cryptoPoolSize:     cryptoPoolSize,
@@ -606,9 +612,7 @@ func NewChallengeRuntime(ctx context.Context, opts ...Option) (*ChallengeRuntime
 			return nil, fmt.Errorf("warm dynamic key module: %w", err)
 		}
 
-		runCtx, cancel := context.WithCancel(ctx)
-		challengeRuntime.preWarmCancel = cancel
-		go challengeRuntime.dynamicModulePreWarmer(runCtx)
+		challengeRuntime.startPreWarmer(ctx)
 	}
 
 	fields := log.Fields{
@@ -632,18 +636,45 @@ func NewChallengeRuntime(ctx context.Context, opts ...Option) (*ChallengeRuntime
 	return challengeRuntime, nil
 }
 
+func (c *ChallengeRuntime) startPreWarmer(ctx context.Context) {
+	runCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	c.preWarmCancel = cancel
+	c.preWarmDone = done
+
+	go func() {
+		defer close(done)
+		c.dynamicModulePreWarmer(runCtx)
+	}()
+}
+
 func (c *ChallengeRuntime) Close(ctx context.Context) error {
 	if c == nil || c.r == nil {
 		return nil
 	}
 
-	// Stop the pre-warmer before closing the runtime. Cancel is synchronous, so
-	// once it returns the pre-warmer's ctx is canceled; if closing the runtime
-	// then trips an in-flight obfuscation, the pre-warmer sees the canceled ctx
-	// and suppresses the otherwise-spurious "runtime closed" warning.
+	// Stop the pre-warmer and reject new obfuscations before waiting for any
+	// in-flight WASM execution to finish and closing the wazero runtime.
 	if c.preWarmCancel != nil {
 		c.preWarmCancel()
 	}
+	c.closeOnce.Do(func() {
+		if c.closeCh != nil {
+			close(c.closeCh)
+		}
+	})
+
+	if c.preWarmDone != nil {
+		<-c.preWarmDone
+	}
+
+	c.wasmMu.Lock()
+	defer c.wasmMu.Unlock()
+
+	if c.closed {
+		return nil
+	}
+	c.closed = true
 
 	return c.r.Close(ctx)
 }
