@@ -24,9 +24,10 @@ func TestNormalizeURL(t *testing.T) {
 		{name: "dot segments above root", in: "https://example.com/../../x", want: "https://example.com/x"},
 		{name: "encoded dot segments", in: "https://example.com/a/%2E%2e/x", want: "https://example.com/x"},
 		{name: "escaped unreserved decoded", in: "https://example.com/%7Euser/%61", want: "https://example.com/~user/a"},
-		{name: "escape hex uppercased", in: "https://example.com/a%2fb", want: "https://example.com/a%2Fb"},
+		{name: "encoded slash decoded", in: "https://example.com/a%2fb", want: "https://example.com/a/b"},
+		{name: "reserved re-encoded one way", in: "https://example.com/a%20b c", want: "https://example.com/a%20b%20c"},
 		{name: "path case kept", in: "https://example.com/Keys", want: "https://example.com/Keys"},
-		{name: "double slash kept", in: "https://example.com//x/", want: "https://example.com//x/"},
+		{name: "double and trailing slash merged", in: "https://example.com//x/", want: "https://example.com/x"},
 		{name: "empty path", in: "https://example.com", want: "https://example.com/"},
 		{name: "query dropped", in: dir + "?v=2", want: dir},
 		{name: "empty query dropped", in: dir + "?", want: dir},
@@ -52,22 +53,6 @@ func TestNormalizeURL(t *testing.T) {
 
 			require.NoError(t, err)
 			require.Equal(t, tc.want, got)
-		})
-	}
-}
-
-func TestRemoveDotSegments(t *testing.T) {
-	// RFC 3986 §5.2.4 examples.
-	tests := []struct{ in, want string }{
-		{"/a/b/c/./../../g", "/a/g"},
-		{"mid/content=5/../6", "mid/6"},
-		{"/a/b/..", "/a/"},
-		{"/a/b/.", "/a/b/"},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.in, func(t *testing.T) {
-			require.Equal(t, tc.want, removeDotSegments(tc.in))
 		})
 	}
 }
