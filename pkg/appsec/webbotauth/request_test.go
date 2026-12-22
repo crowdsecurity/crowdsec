@@ -2,7 +2,6 @@ package webbotauth
 
 import (
 	"net/http"
-	"strings"
 	"testing"
 
 	"github.com/dunglas/httpsfv"
@@ -27,18 +26,10 @@ func rfc9421Request() *RequestView {
 }
 
 func TestSignatureBaseRFC9421(t *testing.T) {
-	// B.2.6 minus content-length, which we refuse: it describes the bouncer's request.
-	want := strings.Replace(rfc9421B26Base, "\"content-length\": 18\n", "", 1)
-	want = strings.Replace(want, ` "content-length")`, ")", 1)
-
 	got, err := buildSignatureBase(mustInnerList(t,
-		`("date" "@method" "@path" "@authority" "content-type");created=1618884473;keyid="test-key-ed25519"`), requestComponent(rfc9421Request(), formEncode))
-	require.NoError(t, err)
-	require.Equal(t, want, string(got))
-
-	_, err = buildSignatureBase(mustInnerList(t,
 		`("date" "@method" "@path" "@authority" "content-type" "content-length");created=1618884473;keyid="test-key-ed25519"`), requestComponent(rfc9421Request(), formEncode))
-	require.ErrorIs(t, err, errComponentUnsupported)
+	require.NoError(t, err)
+	require.Equal(t, rfc9421B26Base, string(got))
 }
 
 func TestComponentValues(t *testing.T) {

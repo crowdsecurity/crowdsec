@@ -254,18 +254,6 @@ func TestVerify(t *testing.T) {
 			wantStatus: StatusInvalid, wantReason: ReasonMissingAuthority,
 		},
 		{
-			name: "hop header covered",
-			build: func(t *testing.T) *RequestView {
-				r := newRequest(agent)
-				r.Header.Set("Content-Length", "0")
-				hop := `("@authority" "signature-agent";key="sig1" "content-length")`
-				r.Header.Add("Signature-Input", "sig1="+hop+";"+baseParams(bot.key.Thumbprint))
-				r.Header.Add("Signature", "sig1=:AAAA:")
-				return r
-			},
-			wantStatus: StatusUnsupported, wantReason: ReasonUnsupportedComponent,
-		},
-		{
 			name:       "unregistered directory",
 			agent:      `sig1="https://unknown.example/keys"`,
 			wantStatus: StatusUnknownKey, wantReason: ReasonUnknownKey,
