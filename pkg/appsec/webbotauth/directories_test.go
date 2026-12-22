@@ -18,6 +18,8 @@ func TestParseJWKSLiveDirectories(t *testing.T) {
 	}{
 		{file: "chatgpt.json", wantKeys: 4, wantExpiry: true},
 		{file: "browserbase.json", wantKeys: 2},
+		// Served on 2026-12-22. No kid members: keys are known by thumbprint only.
+		{file: "cloudflare-browser-run.json", wantKeys: 3},
 		// Short kid labels instead of thumbprints: each is an alias, with a warning.
 		{file: "agent-bot-goog.json", wantKeys: 5, wantAliases: 5},
 	}
