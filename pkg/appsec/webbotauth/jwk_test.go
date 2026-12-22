@@ -101,6 +101,7 @@ func TestParseJWKRejected(t *testing.T) {
 		{name: "missing x", jwk: `{"kty":"OKP","crv":"Ed25519"}`, wantErr: "missing x"},
 		{name: "EC point off curve", jwk: `{"kty":"EC","crv":"P-256","x":"` + b64(make([]byte, 32)) + `","y":"` + b64(append(make([]byte, 31), 1)) + `"}`, wantErr: "not on declared curve"},
 		{name: "nbf not integer", jwk: `{"kty":"OKP","crv":"Ed25519","x":"` + edX + `","nbf":"soon"}`, wantErr: "nbf"},
+		{name: "exp beyond milliseconds", jwk: `{"kty":"OKP","crv":"Ed25519","x":"` + edX + `","exp":1776816000000000}`, wantErr: "not a Unix time, even in milliseconds"},
 		{name: "exp fractional", jwk: `{"kty":"OKP","crv":"Ed25519","x":"` + edX + `","exp":1.5}`, wantErr: "exp"},
 		// Last-wins elsewhere would read this as OKP, and another parser might read EC.
 		{name: "duplicate member", jwk: `{"kty":"EC","kty":"OKP","crv":"Ed25519","x":"` + edX + `"}`, wantErr: "duplicate key"},
@@ -181,7 +182,9 @@ func TestParseJWKTimestampsAndAlias(t *testing.T) {
 	}{
 		{name: "no nbf/exp"},
 		{name: "seconds", extra: map[string]any{"nbf": 1745280000, "exp": 1776816000}, wantNbf: ptr(1745280000), wantExp: ptr(1776816000)},
-		{name: "milliseconds kept as published", extra: map[string]any{"nbf": 1745280000000}, wantNbf: ptr(1745280000000), wantWarning: "nbf=1745280000000 is not a plausible"},
+		{name: "nbf in milliseconds", extra: map[string]any{"nbf": 1745280000000}, wantNbf: ptr(1745280000), wantWarning: "nbf=1745280000000 read as milliseconds"},
+		{name: "nbf in milliseconds rounds up", extra: map[string]any{"nbf": 1745280000001}, wantNbf: ptr(1745280001), wantWarning: "read as milliseconds"},
+		{name: "exp in milliseconds rounds down", extra: map[string]any{"exp": 1776816000999}, wantExp: ptr(1776816000), wantWarning: "read as milliseconds"},
 		{name: "negative", extra: map[string]any{"exp": -1}, wantExp: ptr(-1), wantWarning: "exp=-1"},
 		{name: "nbf after exp", extra: map[string]any{"nbf": 1776816000, "exp": 1745280000}, wantNbf: ptr(1776816000), wantExp: ptr(1745280000), wantWarning: "nbf is after exp"},
 		{name: "kid label", extra: map[string]any{"kid": "key-1"}, wantWarning: `kid "key-1" is not the JWK thumbprint`, wantAlias: true},

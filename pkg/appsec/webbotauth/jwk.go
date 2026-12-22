@@ -37,7 +37,8 @@ func (k *Key) KidIsAlias() bool {
 // The JWK curve name (RFC 8037); tls.Ed25519 only happens to print the same.
 const crvEd25519 = "Ed25519" //nolint:usestdlibvars // not a TLS signature scheme
 
-// Timestamps beyond this (year 2286) are almost certainly milliseconds.
+// No real Unix time in seconds is beyond this (year 2286), and every one in milliseconds after
+// April 1970 is, so the two never overlap.
 const maxPlausibleUnixSeconds = 10_000_000_000
 
 // ParseJWKS parses a JWK Set (RFC 7517 §5). It fails only when the set itself is
@@ -190,8 +191,22 @@ func (k *Key) parseTimestamps(m map[string]json.RawMessage) ([]string, error) {
 			return nil, fmt.Errorf("%s is not an integer: %s", ts.name, v)
 		}
 
-		if n < 0 || n > maxPlausibleUnixSeconds {
-			warnings = append(warnings, fmt.Sprintf("%s=%d is not a plausible Unix time in seconds (milliseconds?)", ts.name, n))
+		switch {
+		case n > maxPlausibleUnixSeconds:
+			ms := n
+			// Rounded so the key is never valid for longer than published: nbf up, exp down.
+			n = ms / 1000
+			if ts.name == "nbf" && ms%1000 != 0 {
+				n++
+			}
+
+			if n > maxPlausibleUnixSeconds {
+				return nil, fmt.Errorf("%s=%d is not a Unix time, even in milliseconds", ts.name, ms)
+			}
+
+			warnings = append(warnings, fmt.Sprintf("%s=%d read as milliseconds", ts.name, ms))
+		case n < 0:
+			warnings = append(warnings, fmt.Sprintf("%s=%d is before 1970", ts.name, n))
 		}
 
 		*ts.dst = &n

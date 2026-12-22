@@ -17,8 +17,7 @@ func (BotAuthKey) Fields() []ent.Field {
 		field.Int("directory_id"),
 		field.String("thumbprint"),
 		field.Text("jwk"),
-		// Raw JWK NumericDate, never converted: some directories publish milliseconds,
-		// which would not fit a DATETIME column.
+		// Unix seconds as ParseJWK reads them, milliseconds already converted.
 		field.Int64("nbf").Nillable().Optional(),
 		field.Int64("exp").Nillable().Optional(),
 		field.Bool("directory_signed"),
