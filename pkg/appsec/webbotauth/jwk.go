@@ -99,7 +99,9 @@ func ParseJWK(raw []byte) (*Key, []string, error) {
 		return nil, nil, fmt.Errorf("not a JSON object: %w", err)
 	}
 
-	// go-jose ignores these RSA private members without d, yet p, q or dp alone factors n.
+	// A directory leaking private material is the bot's problem, not ours, but refusing it is
+	// cheap and tells the admin. go-jose ignores these RSA members without d, yet p, q or dp
+	// alone factors n, so they are checked here.
 	for _, name := range []string{"p", "q", "dp", "dq", "qi", "oth"} {
 		if _, ok := m[name]; ok {
 			return nil, nil, fmt.Errorf("carries private member %q", name)
