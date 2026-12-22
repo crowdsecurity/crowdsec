@@ -242,26 +242,6 @@ func (_u *BotAuthDirectoryUpdate) ClearWarnings() *BotAuthDirectoryUpdate {
 	return _u
 }
 
-// SetEtag sets the "etag" field.
-func (_u *BotAuthDirectoryUpdate) SetEtag(v string) *BotAuthDirectoryUpdate {
-	_u.mutation.SetEtag(v)
-	return _u
-}
-
-// SetNillableEtag sets the "etag" field if the given value is not nil.
-func (_u *BotAuthDirectoryUpdate) SetNillableEtag(v *string) *BotAuthDirectoryUpdate {
-	if v != nil {
-		_u.SetEtag(*v)
-	}
-	return _u
-}
-
-// ClearEtag clears the value of the "etag" field.
-func (_u *BotAuthDirectoryUpdate) ClearEtag() *BotAuthDirectoryUpdate {
-	_u.mutation.ClearEtag()
-	return _u
-}
-
 // AddKeyIDs adds the "keys" edge to the BotAuthKey entity by IDs.
 func (_u *BotAuthDirectoryUpdate) AddKeyIDs(ids ...int) *BotAuthDirectoryUpdate {
 	_u.mutation.AddKeyIDs(ids...)
@@ -417,12 +397,6 @@ func (_u *BotAuthDirectoryUpdate) sqlSave(ctx context.Context) (_node int, err e
 	}
 	if _u.mutation.WarningsCleared() {
 		_spec.ClearField(botauthdirectory.FieldWarnings, field.TypeJSON)
-	}
-	if value, ok := _u.mutation.Etag(); ok {
-		_spec.SetField(botauthdirectory.FieldEtag, field.TypeString, value)
-	}
-	if _u.mutation.EtagCleared() {
-		_spec.ClearField(botauthdirectory.FieldEtag, field.TypeString)
 	}
 	if _u.mutation.KeysCleared() {
 		edge := &sqlgraph.EdgeSpec{
@@ -701,26 +675,6 @@ func (_u *BotAuthDirectoryUpdateOne) ClearWarnings() *BotAuthDirectoryUpdateOne 
 	return _u
 }
 
-// SetEtag sets the "etag" field.
-func (_u *BotAuthDirectoryUpdateOne) SetEtag(v string) *BotAuthDirectoryUpdateOne {
-	_u.mutation.SetEtag(v)
-	return _u
-}
-
-// SetNillableEtag sets the "etag" field if the given value is not nil.
-func (_u *BotAuthDirectoryUpdateOne) SetNillableEtag(v *string) *BotAuthDirectoryUpdateOne {
-	if v != nil {
-		_u.SetEtag(*v)
-	}
-	return _u
-}
-
-// ClearEtag clears the value of the "etag" field.
-func (_u *BotAuthDirectoryUpdateOne) ClearEtag() *BotAuthDirectoryUpdateOne {
-	_u.mutation.ClearEtag()
-	return _u
-}
-
 // AddKeyIDs adds the "keys" edge to the BotAuthKey entity by IDs.
 func (_u *BotAuthDirectoryUpdateOne) AddKeyIDs(ids ...int) *BotAuthDirectoryUpdateOne {
 	_u.mutation.AddKeyIDs(ids...)
@@ -906,12 +860,6 @@ func (_u *BotAuthDirectoryUpdateOne) sqlSave(ctx context.Context) (_node *BotAut
 	}
 	if _u.mutation.WarningsCleared() {
 		_spec.ClearField(botauthdirectory.FieldWarnings, field.TypeJSON)
-	}
-	if value, ok := _u.mutation.Etag(); ok {
-		_spec.SetField(botauthdirectory.FieldEtag, field.TypeString, value)
-	}
-	if _u.mutation.EtagCleared() {
-		_spec.ClearField(botauthdirectory.FieldEtag, field.TypeString)
 	}
 	if _u.mutation.KeysCleared() {
 		edge := &sqlgraph.EdgeSpec{

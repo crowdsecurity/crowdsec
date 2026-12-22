@@ -115,11 +115,6 @@ func NextRefreshAt(v time.Time) predicate.BotAuthDirectory {
 	return predicate.BotAuthDirectory(sql.FieldEQ(FieldNextRefreshAt, v))
 }
 
-// Etag applies equality check predicate on the "etag" field. It's identical to EtagEQ.
-func Etag(v string) predicate.BotAuthDirectory {
-	return predicate.BotAuthDirectory(sql.FieldEQ(FieldEtag, v))
-}
-
 // CreatedAtEQ applies the EQ predicate on the "created_at" field.
 func CreatedAtEQ(v time.Time) predicate.BotAuthDirectory {
 	return predicate.BotAuthDirectory(sql.FieldEQ(FieldCreatedAt, v))
@@ -763,81 +758,6 @@ func WarningsIsNil() predicate.BotAuthDirectory {
 // WarningsNotNil applies the NotNil predicate on the "warnings" field.
 func WarningsNotNil() predicate.BotAuthDirectory {
 	return predicate.BotAuthDirectory(sql.FieldNotNull(FieldWarnings))
-}
-
-// EtagEQ applies the EQ predicate on the "etag" field.
-func EtagEQ(v string) predicate.BotAuthDirectory {
-	return predicate.BotAuthDirectory(sql.FieldEQ(FieldEtag, v))
-}
-
-// EtagNEQ applies the NEQ predicate on the "etag" field.
-func EtagNEQ(v string) predicate.BotAuthDirectory {
-	return predicate.BotAuthDirectory(sql.FieldNEQ(FieldEtag, v))
-}
-
-// EtagIn applies the In predicate on the "etag" field.
-func EtagIn(vs ...string) predicate.BotAuthDirectory {
-	return predicate.BotAuthDirectory(sql.FieldIn(FieldEtag, vs...))
-}
-
-// EtagNotIn applies the NotIn predicate on the "etag" field.
-func EtagNotIn(vs ...string) predicate.BotAuthDirectory {
-	return predicate.BotAuthDirectory(sql.FieldNotIn(FieldEtag, vs...))
-}
-
-// EtagGT applies the GT predicate on the "etag" field.
-func EtagGT(v string) predicate.BotAuthDirectory {
-	return predicate.BotAuthDirectory(sql.FieldGT(FieldEtag, v))
-}
-
-// EtagGTE applies the GTE predicate on the "etag" field.
-func EtagGTE(v string) predicate.BotAuthDirectory {
-	return predicate.BotAuthDirectory(sql.FieldGTE(FieldEtag, v))
-}
-
-// EtagLT applies the LT predicate on the "etag" field.
-func EtagLT(v string) predicate.BotAuthDirectory {
-	return predicate.BotAuthDirectory(sql.FieldLT(FieldEtag, v))
-}
-
-// EtagLTE applies the LTE predicate on the "etag" field.
-func EtagLTE(v string) predicate.BotAuthDirectory {
-	return predicate.BotAuthDirectory(sql.FieldLTE(FieldEtag, v))
-}
-
-// EtagContains applies the Contains predicate on the "etag" field.
-func EtagContains(v string) predicate.BotAuthDirectory {
-	return predicate.BotAuthDirectory(sql.FieldContains(FieldEtag, v))
-}
-
-// EtagHasPrefix applies the HasPrefix predicate on the "etag" field.
-func EtagHasPrefix(v string) predicate.BotAuthDirectory {
-	return predicate.BotAuthDirectory(sql.FieldHasPrefix(FieldEtag, v))
-}
-
-// EtagHasSuffix applies the HasSuffix predicate on the "etag" field.
-func EtagHasSuffix(v string) predicate.BotAuthDirectory {
-	return predicate.BotAuthDirectory(sql.FieldHasSuffix(FieldEtag, v))
-}
-
-// EtagIsNil applies the IsNil predicate on the "etag" field.
-func EtagIsNil() predicate.BotAuthDirectory {
-	return predicate.BotAuthDirectory(sql.FieldIsNull(FieldEtag))
-}
-
-// EtagNotNil applies the NotNil predicate on the "etag" field.
-func EtagNotNil() predicate.BotAuthDirectory {
-	return predicate.BotAuthDirectory(sql.FieldNotNull(FieldEtag))
-}
-
-// EtagEqualFold applies the EqualFold predicate on the "etag" field.
-func EtagEqualFold(v string) predicate.BotAuthDirectory {
-	return predicate.BotAuthDirectory(sql.FieldEqualFold(FieldEtag, v))
-}
-
-// EtagContainsFold applies the ContainsFold predicate on the "etag" field.
-func EtagContainsFold(v string) predicate.BotAuthDirectory {
-	return predicate.BotAuthDirectory(sql.FieldContainsFold(FieldEtag, v))
 }
 
 // HasKeys applies the HasEdge predicate on the "keys" edge.

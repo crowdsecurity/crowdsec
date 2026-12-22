@@ -187,20 +187,6 @@ func (_c *BotAuthDirectoryCreate) SetWarnings(v []string) *BotAuthDirectoryCreat
 	return _c
 }
 
-// SetEtag sets the "etag" field.
-func (_c *BotAuthDirectoryCreate) SetEtag(v string) *BotAuthDirectoryCreate {
-	_c.mutation.SetEtag(v)
-	return _c
-}
-
-// SetNillableEtag sets the "etag" field if the given value is not nil.
-func (_c *BotAuthDirectoryCreate) SetNillableEtag(v *string) *BotAuthDirectoryCreate {
-	if v != nil {
-		_c.SetEtag(*v)
-	}
-	return _c
-}
-
 // AddKeyIDs adds the "keys" edge to the BotAuthKey entity by IDs.
 func (_c *BotAuthDirectoryCreate) AddKeyIDs(ids ...int) *BotAuthDirectoryCreate {
 	_c.mutation.AddKeyIDs(ids...)
@@ -378,10 +364,6 @@ func (_c *BotAuthDirectoryCreate) createSpec() (*BotAuthDirectory, *sqlgraph.Cre
 	if value, ok := _c.mutation.Warnings(); ok {
 		_spec.SetField(botauthdirectory.FieldWarnings, field.TypeJSON, value)
 		_node.Warnings = value
-	}
-	if value, ok := _c.mutation.Etag(); ok {
-		_spec.SetField(botauthdirectory.FieldEtag, field.TypeString, value)
-		_node.Etag = value
 	}
 	if nodes := _c.mutation.KeysIDs(); len(nodes) > 0 {
 		edge := &sqlgraph.EdgeSpec{
@@ -646,24 +628,6 @@ func (u *BotAuthDirectoryUpsert) UpdateWarnings() *BotAuthDirectoryUpsert {
 // ClearWarnings clears the value of the "warnings" field.
 func (u *BotAuthDirectoryUpsert) ClearWarnings() *BotAuthDirectoryUpsert {
 	u.SetNull(botauthdirectory.FieldWarnings)
-	return u
-}
-
-// SetEtag sets the "etag" field.
-func (u *BotAuthDirectoryUpsert) SetEtag(v string) *BotAuthDirectoryUpsert {
-	u.Set(botauthdirectory.FieldEtag, v)
-	return u
-}
-
-// UpdateEtag sets the "etag" field to the value that was provided on create.
-func (u *BotAuthDirectoryUpsert) UpdateEtag() *BotAuthDirectoryUpsert {
-	u.SetExcluded(botauthdirectory.FieldEtag)
-	return u
-}
-
-// ClearEtag clears the value of the "etag" field.
-func (u *BotAuthDirectoryUpsert) ClearEtag() *BotAuthDirectoryUpsert {
-	u.SetNull(botauthdirectory.FieldEtag)
 	return u
 }
 
@@ -940,27 +904,6 @@ func (u *BotAuthDirectoryUpsertOne) UpdateWarnings() *BotAuthDirectoryUpsertOne 
 func (u *BotAuthDirectoryUpsertOne) ClearWarnings() *BotAuthDirectoryUpsertOne {
 	return u.Update(func(s *BotAuthDirectoryUpsert) {
 		s.ClearWarnings()
-	})
-}
-
-// SetEtag sets the "etag" field.
-func (u *BotAuthDirectoryUpsertOne) SetEtag(v string) *BotAuthDirectoryUpsertOne {
-	return u.Update(func(s *BotAuthDirectoryUpsert) {
-		s.SetEtag(v)
-	})
-}
-
-// UpdateEtag sets the "etag" field to the value that was provided on create.
-func (u *BotAuthDirectoryUpsertOne) UpdateEtag() *BotAuthDirectoryUpsertOne {
-	return u.Update(func(s *BotAuthDirectoryUpsert) {
-		s.UpdateEtag()
-	})
-}
-
-// ClearEtag clears the value of the "etag" field.
-func (u *BotAuthDirectoryUpsertOne) ClearEtag() *BotAuthDirectoryUpsertOne {
-	return u.Update(func(s *BotAuthDirectoryUpsert) {
-		s.ClearEtag()
 	})
 }
 
@@ -1403,27 +1346,6 @@ func (u *BotAuthDirectoryUpsertBulk) UpdateWarnings() *BotAuthDirectoryUpsertBul
 func (u *BotAuthDirectoryUpsertBulk) ClearWarnings() *BotAuthDirectoryUpsertBulk {
 	return u.Update(func(s *BotAuthDirectoryUpsert) {
 		s.ClearWarnings()
-	})
-}
-
-// SetEtag sets the "etag" field.
-func (u *BotAuthDirectoryUpsertBulk) SetEtag(v string) *BotAuthDirectoryUpsertBulk {
-	return u.Update(func(s *BotAuthDirectoryUpsert) {
-		s.SetEtag(v)
-	})
-}
-
-// UpdateEtag sets the "etag" field to the value that was provided on create.
-func (u *BotAuthDirectoryUpsertBulk) UpdateEtag() *BotAuthDirectoryUpsertBulk {
-	return u.Update(func(s *BotAuthDirectoryUpsert) {
-		s.UpdateEtag()
-	})
-}
-
-// ClearEtag clears the value of the "etag" field.
-func (u *BotAuthDirectoryUpsertBulk) ClearEtag() *BotAuthDirectoryUpsertBulk {
-	return u.Update(func(s *BotAuthDirectoryUpsert) {
-		s.ClearEtag()
 	})
 }
 

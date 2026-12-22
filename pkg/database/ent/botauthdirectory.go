@@ -46,8 +46,6 @@ type BotAuthDirectory struct {
 	NextRefreshAt time.Time `json:"next_refresh_at,omitempty"`
 	// Warnings holds the value of the "warnings" field.
 	Warnings []string `json:"warnings,omitempty"`
-	// Etag holds the value of the "etag" field.
-	Etag string `json:"etag,omitempty"`
 	// Edges holds the relations/edges for other nodes in the graph.
 	// The values are being populated by the BotAuthDirectoryQuery when eager-loading is set.
 	Edges        BotAuthDirectoryEdges `json:"edges"`
@@ -83,7 +81,7 @@ func (*BotAuthDirectory) scanValues(columns []string) ([]any, error) {
 			values[i] = new(sql.NullBool)
 		case botauthdirectory.FieldID:
 			values[i] = new(sql.NullInt64)
-		case botauthdirectory.FieldName, botauthdirectory.FieldURL, botauthdirectory.FieldDescription, botauthdirectory.FieldOrigin, botauthdirectory.FieldLastError, botauthdirectory.FieldEtag:
+		case botauthdirectory.FieldName, botauthdirectory.FieldURL, botauthdirectory.FieldDescription, botauthdirectory.FieldOrigin, botauthdirectory.FieldLastError:
 			values[i] = new(sql.NullString)
 		case botauthdirectory.FieldCreatedAt, botauthdirectory.FieldUpdatedAt, botauthdirectory.FieldExpiresAt, botauthdirectory.FieldLastFetchAt, botauthdirectory.FieldLastSuccessAt, botauthdirectory.FieldNextRefreshAt:
 			values[i] = new(sql.NullTime)
@@ -199,12 +197,6 @@ func (_m *BotAuthDirectory) assignValues(columns []string, values []any) error {
 					return fmt.Errorf("unmarshal field warnings: %w", err)
 				}
 			}
-		case botauthdirectory.FieldEtag:
-			if value, ok := values[i].(*sql.NullString); !ok {
-				return fmt.Errorf("unexpected type %T for field etag", values[i])
-			} else if value.Valid {
-				_m.Etag = value.String
-			}
 		default:
 			_m.selectValues.Set(columns[i], values[i])
 		}
@@ -293,9 +285,6 @@ func (_m *BotAuthDirectory) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("warnings=")
 	builder.WriteString(fmt.Sprintf("%v", _m.Warnings))
-	builder.WriteString(", ")
-	builder.WriteString("etag=")
-	builder.WriteString(_m.Etag)
 	builder.WriteByte(')')
 	return builder.String()
 }

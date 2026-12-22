@@ -35,7 +35,6 @@ func (BotAuthDirectory) Fields() []ent.Field {
 		// Not null so the refresh claim is a plain comparison.
 		field.Time("next_refresh_at").Default(UtcNow),
 		field.JSON("warnings", []string{}).Optional(),
-		field.Text("etag").Optional(),
 	}
 }
 

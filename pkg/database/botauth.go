@@ -133,28 +133,24 @@ func (c *Client) SaveFetchResult(ctx context.Context, id int, dir *webbotauth.Di
 // The directory row is updated first, so an entry removed meanwhile fails before any key is written.
 func saveFetchResult(ctx context.Context, tx *ent.Tx, id int, dir *webbotauth.Directory, fetchErr error, now time.Time) error {
 	now = now.UTC()
-	// A 304 keeps the keys and warnings, only the status moves.
-	replaceKeys := fetchErr == nil && !dir.NotModified
+	// A failed fetch is recorded, not returned: the caller only needs the save to succeed.
+	fetched := fetchErr == nil
 
 	upd := tx.BotAuthDirectory.UpdateOneID(id).SetLastFetchAt(now)
 
-	if fetchErr != nil {
+	if !fetched {
 		// A failed fetch never evicts keys: they stay until their own exp.
 		// It is retried after the minimum interval, as the draft's C.5 asks.
 		upd.SetLastError(fetchErr.Error()).SetNextRefreshAt(now.Add(webbotauth.MinRefresh))
 	} else {
-		upd.SetLastSuccessAt(now).ClearLastError().SetNextRefreshAt(now.Add(dir.MaxAge))
-	}
-
-	if replaceKeys {
-		upd.SetEtag(dir.ETag).SetWarnings(dir.Warnings)
+		upd.SetLastSuccessAt(now).ClearLastError().SetNextRefreshAt(now.Add(dir.MaxAge)).SetWarnings(dir.Warnings)
 	}
 
 	if err := upd.Exec(ctx); err != nil {
 		return fmt.Errorf("updating bot auth directory status: %w", err)
 	}
 
-	if !replaceKeys {
+	if !fetched {
 		return nil
 	}
 

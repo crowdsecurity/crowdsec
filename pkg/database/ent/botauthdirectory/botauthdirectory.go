@@ -42,8 +42,6 @@ const (
 	FieldNextRefreshAt = "next_refresh_at"
 	// FieldWarnings holds the string denoting the warnings field in the database.
 	FieldWarnings = "warnings"
-	// FieldEtag holds the string denoting the etag field in the database.
-	FieldEtag = "etag"
 	// EdgeKeys holds the string denoting the keys edge name in mutations.
 	EdgeKeys = "keys"
 	// Table holds the table name of the botauthdirectory in the database.
@@ -74,7 +72,6 @@ var Columns = []string{
 	FieldLastError,
 	FieldNextRefreshAt,
 	FieldWarnings,
-	FieldEtag,
 }
 
 // ValidColumn reports if the column name is valid (part of the table columns).
@@ -168,11 +165,6 @@ func ByLastError(opts ...sql.OrderTermOption) OrderOption {
 // ByNextRefreshAt orders the results by the next_refresh_at field.
 func ByNextRefreshAt(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldNextRefreshAt, opts...).ToFunc()
-}
-
-// ByEtag orders the results by the etag field.
-func ByEtag(opts ...sql.OrderTermOption) OrderOption {
-	return sql.OrderByField(FieldEtag, opts...).ToFunc()
 }
 
 // ByKeysCount orders the results by keys count.

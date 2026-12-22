@@ -42,7 +42,7 @@ func createBotAuthDir(t *testing.T, c *Client, name string, keys ...string) {
 	require.NoError(t, c.CreateBotAuthDirectory(t.Context(), BotAuthDirectoryInput{
 		Name: name,
 		URL:  "https://" + name + ".example/.well-known/http-message-signatures-directory",
-	}, &webbotauth.Directory{ETag: "e0", MaxAge: time.Hour, Keys: botAuthKeys(keys...)}, time.Now()))
+	}, &webbotauth.Directory{MaxAge: time.Hour, Keys: botAuthKeys(keys...)}, time.Now()))
 }
 
 func thumbprints(dir *ent.BotAuthDirectory) []string {
@@ -123,7 +123,6 @@ func TestSaveFetchResult(t *testing.T) {
 		fetchErr     error
 		wantErr      bool
 		wantKeys     []string
-		wantEtag     string
 		wantWarnings []string
 		wantError    string
 		wantSuccess  time.Time
@@ -132,9 +131,8 @@ func TestSaveFetchResult(t *testing.T) {
 	}{
 		{
 			name:         "success replaces keys",
-			dir:          &webbotauth.Directory{ETag: "e1", MaxAge: 2 * time.Hour, Warnings: []string{"w1"}, Keys: botAuthKeys("new")},
+			dir:          &webbotauth.Directory{MaxAge: 2 * time.Hour, Warnings: []string{"w1"}, Keys: botAuthKeys("new")},
 			wantKeys:     []string{"new"},
-			wantEtag:     "e1",
 			wantWarnings: []string{"w1"},
 			wantSuccess:  t1,
 			wantFetch:    t1,
@@ -142,9 +140,8 @@ func TestSaveFetchResult(t *testing.T) {
 		},
 		{
 			name:        "success with no keys empties the entry",
-			dir:         &webbotauth.Directory{ETag: "e1", MaxAge: 2 * time.Hour},
+			dir:         &webbotauth.Directory{MaxAge: 2 * time.Hour},
 			wantKeys:    []string{},
-			wantEtag:    "e1",
 			wantSuccess: t1,
 			wantFetch:   t1,
 			wantNext:    t1.Add(2 * time.Hour),
@@ -153,7 +150,6 @@ func TestSaveFetchResult(t *testing.T) {
 			name:         "failed fetch keeps keys",
 			fetchErr:     errors.New("boom"),
 			wantKeys:     []string{"old1", "old2"},
-			wantEtag:     "e0",
 			wantWarnings: []string{"w0"},
 			wantError:    "boom",
 			wantSuccess:  t0,
@@ -161,22 +157,11 @@ func TestSaveFetchResult(t *testing.T) {
 			wantNext:     t1.Add(webbotauth.MinRefresh),
 		},
 		{
-			name:         "not modified keeps keys",
-			dir:          &webbotauth.Directory{NotModified: true, ETag: "e1", MaxAge: 3 * time.Hour},
-			wantKeys:     []string{"old1", "old2"},
-			wantEtag:     "e0",
-			wantWarnings: []string{"w0"},
-			wantSuccess:  t1,
-			wantFetch:    t1,
-			wantNext:     t1.Add(3 * time.Hour),
-		},
-		{
 			// The old keys are deleted before the insert fails: only the rollback restores them.
 			name:         "failure midway leaves old keys and status",
-			dir:          &webbotauth.Directory{ETag: "e1", Keys: botAuthKeys("new", "new")},
+			dir:          &webbotauth.Directory{Keys: botAuthKeys("new", "new")},
 			wantErr:      true,
 			wantKeys:     []string{"old1", "old2"},
-			wantEtag:     "e0",
 			wantWarnings: []string{"w0"},
 			wantSuccess:  t0,
 			wantFetch:    t0,
@@ -190,7 +175,7 @@ func TestSaveFetchResult(t *testing.T) {
 			c := newFileDBClient(t, filepath.Join(t.TempDir(), "crowdsec.db"))
 
 			err := c.CreateBotAuthDirectory(ctx, BotAuthDirectoryInput{Name: "a", URL: "https://a.example/d"},
-				&webbotauth.Directory{ETag: "e0", MaxAge: time.Hour, Warnings: []string{"w0"}, Keys: botAuthKeys("old1", "old2")}, t0)
+				&webbotauth.Directory{MaxAge: time.Hour, Warnings: []string{"w0"}, Keys: botAuthKeys("old1", "old2")}, t0)
 			require.NoError(t, err)
 
 			dir, err := c.GetBotAuthDirectory(ctx, "a")
@@ -206,7 +191,6 @@ func TestSaveFetchResult(t *testing.T) {
 			dir, err = c.GetBotAuthDirectory(ctx, "a")
 			require.NoError(t, err)
 			require.Equal(t, tc.wantKeys, thumbprints(dir))
-			require.Equal(t, tc.wantEtag, dir.Etag)
 			require.Equal(t, tc.wantWarnings, dir.Warnings)
 			require.Equal(t, tc.wantError, dir.LastError)
 			require.NotNil(t, dir.LastSuccessAt)

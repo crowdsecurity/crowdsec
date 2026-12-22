@@ -4499,7 +4499,6 @@ type BotAuthDirectoryMutation struct {
 	next_refresh_at          *time.Time
 	warnings                 *[]string
 	appendwarnings           []string
-	etag                     *string
 	clearedFields            map[string]struct{}
 	keys                     map[int]struct{}
 	removedkeys              map[int]struct{}
@@ -5234,55 +5233,6 @@ func (m *BotAuthDirectoryMutation) ResetWarnings() {
 	delete(m.clearedFields, botauthdirectory.FieldWarnings)
 }
 
-// SetEtag sets the "etag" field.
-func (m *BotAuthDirectoryMutation) SetEtag(s string) {
-	m.etag = &s
-}
-
-// Etag returns the value of the "etag" field in the mutation.
-func (m *BotAuthDirectoryMutation) Etag() (r string, exists bool) {
-	v := m.etag
-	if v == nil {
-		return
-	}
-	return *v, true
-}
-
-// OldEtag returns the old "etag" field's value of the BotAuthDirectory entity.
-// If the BotAuthDirectory object wasn't provided to the builder, the object is fetched from the database.
-// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
-func (m *BotAuthDirectoryMutation) OldEtag(ctx context.Context) (v string, err error) {
-	if !m.op.Is(OpUpdateOne) {
-		return v, errors.New("OldEtag is only allowed on UpdateOne operations")
-	}
-	if m.id == nil || m.oldValue == nil {
-		return v, errors.New("OldEtag requires an ID field in the mutation")
-	}
-	oldValue, err := m.oldValue(ctx)
-	if err != nil {
-		return v, fmt.Errorf("querying old value for OldEtag: %w", err)
-	}
-	return oldValue.Etag, nil
-}
-
-// ClearEtag clears the value of the "etag" field.
-func (m *BotAuthDirectoryMutation) ClearEtag() {
-	m.etag = nil
-	m.clearedFields[botauthdirectory.FieldEtag] = struct{}{}
-}
-
-// EtagCleared returns if the "etag" field was cleared in this mutation.
-func (m *BotAuthDirectoryMutation) EtagCleared() bool {
-	_, ok := m.clearedFields[botauthdirectory.FieldEtag]
-	return ok
-}
-
-// ResetEtag resets all changes to the "etag" field.
-func (m *BotAuthDirectoryMutation) ResetEtag() {
-	m.etag = nil
-	delete(m.clearedFields, botauthdirectory.FieldEtag)
-}
-
 // AddKeyIDs adds the "keys" edge to the BotAuthKey entity by ids.
 func (m *BotAuthDirectoryMutation) AddKeyIDs(ids ...int) {
 	if m.keys == nil {
@@ -5371,7 +5321,7 @@ func (m *BotAuthDirectoryMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *BotAuthDirectoryMutation) Fields() []string {
-	fields := make([]string, 0, 15)
+	fields := make([]string, 0, 14)
 	if m.created_at != nil {
 		fields = append(fields, botauthdirectory.FieldCreatedAt)
 	}
@@ -5414,9 +5364,6 @@ func (m *BotAuthDirectoryMutation) Fields() []string {
 	if m.warnings != nil {
 		fields = append(fields, botauthdirectory.FieldWarnings)
 	}
-	if m.etag != nil {
-		fields = append(fields, botauthdirectory.FieldEtag)
-	}
 	return fields
 }
 
@@ -5453,8 +5400,6 @@ func (m *BotAuthDirectoryMutation) Field(name string) (ent.Value, bool) {
 		return m.NextRefreshAt()
 	case botauthdirectory.FieldWarnings:
 		return m.Warnings()
-	case botauthdirectory.FieldEtag:
-		return m.Etag()
 	}
 	return nil, false
 }
@@ -5492,8 +5437,6 @@ func (m *BotAuthDirectoryMutation) OldField(ctx context.Context, name string) (e
 		return m.OldNextRefreshAt(ctx)
 	case botauthdirectory.FieldWarnings:
 		return m.OldWarnings(ctx)
-	case botauthdirectory.FieldEtag:
-		return m.OldEtag(ctx)
 	}
 	return nil, fmt.Errorf("unknown BotAuthDirectory field %s", name)
 }
@@ -5601,13 +5544,6 @@ func (m *BotAuthDirectoryMutation) SetField(name string, value ent.Value) error 
 		}
 		m.SetWarnings(v)
 		return nil
-	case botauthdirectory.FieldEtag:
-		v, ok := value.(string)
-		if !ok {
-			return fmt.Errorf("unexpected type %T for field %s", value, name)
-		}
-		m.SetEtag(v)
-		return nil
 	}
 	return fmt.Errorf("unknown BotAuthDirectory field %s", name)
 }
@@ -5659,9 +5595,6 @@ func (m *BotAuthDirectoryMutation) ClearedFields() []string {
 	if m.FieldCleared(botauthdirectory.FieldWarnings) {
 		fields = append(fields, botauthdirectory.FieldWarnings)
 	}
-	if m.FieldCleared(botauthdirectory.FieldEtag) {
-		fields = append(fields, botauthdirectory.FieldEtag)
-	}
 	return fields
 }
 
@@ -5696,9 +5629,6 @@ func (m *BotAuthDirectoryMutation) ClearField(name string) error {
 		return nil
 	case botauthdirectory.FieldWarnings:
 		m.ClearWarnings()
-		return nil
-	case botauthdirectory.FieldEtag:
-		m.ClearEtag()
 		return nil
 	}
 	return fmt.Errorf("unknown BotAuthDirectory nullable field %s", name)
@@ -5749,9 +5679,6 @@ func (m *BotAuthDirectoryMutation) ResetField(name string) error {
 		return nil
 	case botauthdirectory.FieldWarnings:
 		m.ResetWarnings()
-		return nil
-	case botauthdirectory.FieldEtag:
-		m.ResetEtag()
 		return nil
 	}
 	return fmt.Errorf("unknown BotAuthDirectory field %s", name)

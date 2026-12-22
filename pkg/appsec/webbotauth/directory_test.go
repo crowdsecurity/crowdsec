@@ -39,14 +39,12 @@ func TestFetch(t *testing.T) {
 	pqKey := `{"keys":[{"kty":"AKP","alg":"ML-DSA-44","pub":"AAAA"}]}`
 
 	tests := []struct {
-		name      string
-		etag      string
-		handler   http.HandlerFunc
-		wantErr   string
-		wantKeys  int
-		wantAge   time.Duration
-		wantNotMd bool
-		wantWarn  string
+		name     string
+		handler  http.HandlerFunc
+		wantErr  string
+		wantKeys int
+		wantAge  time.Duration
+		wantWarn string
 	}{
 		{
 			name: "chatgpt, no-store clamped to 5 min",
@@ -74,20 +72,6 @@ func TestFetch(t *testing.T) {
 				_, _ = w.Write(chatgpt)
 			},
 			wantKeys: n, wantAge: MaxRefresh,
-		},
-		{
-			name: "not modified",
-			etag: `"v1"`,
-			handler: func(w http.ResponseWriter, r *http.Request) {
-				if r.Header.Get("If-None-Match") == `"v1"` {
-					w.WriteHeader(http.StatusNotModified)
-					return
-				}
-
-				w.Header().Set("Content-Type", DirectoryMediaType)
-				_, _ = w.Write(chatgpt)
-			},
-			wantNotMd: true, wantAge: DefaultRefresh,
 		},
 		{
 			name: "redirect not followed",
@@ -132,7 +116,7 @@ func TestFetch(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			srv, u := serveDirectory(t, tc.handler)
 
-			dir, err := Fetch(t.Context(), srv.Client(), u, tc.etag, time.Now())
+			dir, err := Fetch(t.Context(), srv.Client(), u, time.Now())
 			if tc.wantErr != "" {
 				require.ErrorContains(t, err, tc.wantErr)
 				return
@@ -141,7 +125,6 @@ func TestFetch(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, dir.Keys, tc.wantKeys)
 			require.Equal(t, tc.wantAge, dir.MaxAge)
-			require.Equal(t, tc.wantNotMd, dir.NotModified)
 
 			if tc.wantWarn != "" {
 				require.Contains(t, fmt.Sprint(dir.Warnings), tc.wantWarn)
@@ -150,7 +133,7 @@ func TestFetch(t *testing.T) {
 	}
 
 	t.Run("http refused", func(t *testing.T) {
-		_, err := Fetch(t.Context(), http.DefaultClient, "http://example.test/keys", "", time.Now())
+		_, err := Fetch(t.Context(), http.DefaultClient, "http://example.test/keys", time.Now())
 		require.ErrorContains(t, err, "https")
 	})
 }
@@ -208,7 +191,7 @@ func TestFetchDirectoryProof(t *testing.T) {
 				_, _ = w.Write(body)
 			})
 
-			dir, err := Fetch(t.Context(), srv.Client(), u, "", now)
+			dir, err := Fetch(t.Context(), srv.Client(), u, now)
 			require.NoError(t, err, "a bad proof never fails the fetch")
 			require.Len(t, dir.Keys, 1)
 			require.Equal(t, tc.wantSigned, dir.Signed[key.Thumbprint])

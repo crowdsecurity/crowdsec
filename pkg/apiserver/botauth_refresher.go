@@ -66,7 +66,7 @@ func (r *botAuthRefresher) refreshDue(ctx context.Context) {
 		}
 
 		fetchedAt := time.Now()
-		dir, err := webbotauth.Fetch(ctx, r.client, d.URL, d.Etag, fetchedAt)
+		dir, err := webbotauth.Fetch(ctx, r.client, d.URL, fetchedAt)
 
 		if err != nil {
 			r.logger.Warnf("refreshing %s: %s", d.Name, err)

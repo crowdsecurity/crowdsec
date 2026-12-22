@@ -36,16 +36,15 @@ const (
 )
 
 type Directory struct {
-	Keys        []*Key
-	Warnings    []string
-	Signed      map[string]bool
-	MaxAge      time.Duration
-	ETag        string
-	NotModified bool
+	Keys     []*Key
+	Warnings []string
+	Signed   map[string]bool
+	MaxAge   time.Duration
 }
 
 // dirURL must come from NormalizeURL: the proof's @authority is taken from it as is.
-func Fetch(ctx context.Context, c *http.Client, dirURL, etag string, now time.Time) (*Directory, error) {
+// Never conditional: a 304 carries no body, so the directory proof could not be rechecked.
+func Fetch(ctx context.Context, c *http.Client, dirURL string, now time.Time) (*Directory, error) {
 	ctx, cancel := context.WithTimeout(ctx, FetchTimeout)
 	defer cancel()
 
@@ -64,10 +63,6 @@ func Fetch(ctx context.Context, c *http.Client, dirURL, etag string, now time.Ti
 	req.Header.Set("Accept", DirectoryMediaType)
 	req.Header.Set("User-Agent", useragent.Default())
 
-	if etag != "" {
-		req.Header.Set("If-None-Match", etag)
-	}
-
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("fetching directory: %w", err)
@@ -77,8 +72,6 @@ func Fetch(ctx context.Context, c *http.Client, dirURL, etag string, now time.Ti
 	maxAge := cacheMaxAge(resp.Header)
 
 	switch {
-	case resp.StatusCode == http.StatusNotModified:
-		return &Directory{NotModified: true, ETag: etag, MaxAge: maxAge}, nil
 	case resp.StatusCode >= 300 && resp.StatusCode < 400:
 		// §5.5: never followed; the target is shown so the admin can register it.
 		return nil, fmt.Errorf("directory answered %d, redirecting to %q: redirects are not followed, register that URL if it is the one bots send",
@@ -111,7 +104,6 @@ func Fetch(ctx context.Context, c *http.Client, dirURL, etag string, now time.Ti
 		Warnings: warnings,
 		Signed:   map[string]bool{},
 		MaxAge:   maxAge,
-		ETag:     resp.Header.Get("ETag"),
 	}
 
 	dir.checkProofs(resp, req.URL, body, now)

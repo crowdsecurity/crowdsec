@@ -156,7 +156,6 @@ var (
 		{Name: "last_error", Type: field.TypeString, Nullable: true, Size: 2147483647},
 		{Name: "next_refresh_at", Type: field.TypeTime},
 		{Name: "warnings", Type: field.TypeJSON, Nullable: true},
-		{Name: "etag", Type: field.TypeString, Nullable: true, Size: 2147483647},
 	}
 	// BotAuthDirectoriesTable holds the schema information for the "bot_auth_directories" table.
 	BotAuthDirectoriesTable = &schema.Table{
