@@ -138,6 +138,13 @@ func (w *Source) StreamingAcquisition(ctx context.Context, out chan pipeline.Eve
 
 	t.Go(func() error {
 		defer trace.ReportPanic()
+		w.botAuthStore.Run(ctx, t, lapiClient.BotAuth)
+
+		return nil
+	})
+
+	t.Go(func() error {
+		defer trace.ReportPanic()
 
 		// Runners share this pointer; it owns the only handle on the channel.
 		w.AppsecRuntime.OutChan = out
