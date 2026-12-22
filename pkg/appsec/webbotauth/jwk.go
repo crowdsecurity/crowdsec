@@ -129,8 +129,16 @@ func ParseJWK(raw []byte) (*Key, []string, error) {
 			return nil, nil, fmt.Errorf("unsupported EC curve %q", pub.Curve.Params().Name)
 		}
 	case *rsa.PublicKey:
-		if bits := pub.N.BitLen(); bits < MinRSABits {
+		// go-jose's Thumbprint panics on an exponent of 0, and crypto/rsa refuses these anyway.
+		if pub.E < 3 || pub.E%2 == 0 {
+			return nil, nil, fmt.Errorf("invalid RSA exponent %d", pub.E)
+		}
+
+		switch bits := pub.N.BitLen(); {
+		case bits < MinRSABits:
 			key.Unsupported = fmt.Sprintf("RSA key of %d bits, minimum is %d", bits, MinRSABits)
+		case bits > MaxRSABits:
+			key.Unsupported = fmt.Sprintf("RSA key of %d bits, maximum is %d", bits, MaxRSABits)
 		}
 	default:
 		// Whoever reads the directory could sign as the bot.

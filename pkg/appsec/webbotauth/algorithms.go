@@ -22,7 +22,11 @@ const (
 	AlgECDSAP384SHA384 Algorithm = "ecdsa-p384-sha384"
 )
 
-const MinRSABits = 2048
+const (
+	MinRSABits = 2048
+	// Verify cost grows with the square of the size; legitimate keys stop well below.
+	MaxRSABits = 8192
+)
 
 var (
 	ErrUnsupportedKey       = errors.New("unsupported key")

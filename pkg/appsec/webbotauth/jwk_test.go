@@ -112,6 +112,11 @@ func TestParseJWKRejected(t *testing.T) {
 		{name: "AKP ML-DSA-44", jwk: `{"kty":"AKP","alg":"ML-DSA-44","pub":"AAAA","kid":"mldsa","nbf":1745280000000}`, wantErr: "unsupported key type"},
 		{name: "X25519", jwk: `{"kty":"OKP","crv":"X25519","x":"` + edX + `"}`, wantErr: "unsupported key type"},
 		{name: "P-521", jwk: string(mustJSON(t, jwkOf(t, genP521.Public()))), wantErr: `unsupported EC curve "P-521"`},
+		// These made go-jose's Thumbprint panic.
+		{name: "RSA e empty", jwk: `{"kty":"RSA","n":"` + rfc7638N + `","e":""}`, wantErr: "invalid RSA exponent 0"},
+		{name: "RSA e zero", jwk: `{"kty":"RSA","n":"` + rfc7638N + `","e":"AA"}`, wantErr: "invalid RSA exponent 0"},
+		{name: "RSA e zero, two bytes", jwk: `{"kty":"RSA","n":"` + rfc7638N + `","e":"AAAA"}`, wantErr: "invalid RSA exponent 0"},
+		{name: "RSA e even", jwk: `{"kty":"RSA","n":"` + rfc7638N + `","e":"AQAA"}`, wantErr: "invalid RSA exponent 65536"},
 	}
 
 	// RSA private members (RFC 7518 §6.3.2), listed here rather than read from the code
@@ -148,6 +153,8 @@ func TestParseJWKUnsupported(t *testing.T) {
 	}{
 		{name: "RSA without alg", jwk: jwkOf(t, genRSA.Public()), wantReason: "RSA key without alg"},
 		{name: "RSA 1024", jwk: jwkOf(t, genRSA1024.Public()), extra: map[string]any{"alg": "PS512"}, wantReason: "1024 bits"},
+		// 1368 base64url "_" decode to 1026 bytes of 0xff.
+		{name: "RSA 8208", jwk: map[string]any{"kty": "RSA", "n": strings.Repeat("_", 1368), "e": "AQAB"}, extra: map[string]any{"alg": "PS512"}, wantReason: "8208 bits"},
 		{name: "RSA alg RS512", jwk: jwkOf(t, genRSA.Public()), extra: map[string]any{"alg": "RS512"}, wantReason: "unsupported alg"},
 		{name: "RSA alg ES256", jwk: jwkOf(t, genRSA.Public()), extra: map[string]any{"alg": "ES256"}, wantReason: "does not match"},
 		{name: "Ed25519 alg ES256", jwk: jwkOf(t, genEd.Public()), extra: map[string]any{"alg": "ES256"}, wantReason: "does not match"},
