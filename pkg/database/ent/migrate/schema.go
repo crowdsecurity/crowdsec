@@ -139,6 +139,80 @@ var (
 			},
 		},
 	}
+	// BotAuthDirectoriesColumns holds the columns for the "bot_auth_directories" table.
+	BotAuthDirectoriesColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeInt, Increment: true},
+		{Name: "created_at", Type: field.TypeTime},
+		{Name: "updated_at", Type: field.TypeTime},
+		{Name: "name", Type: field.TypeString},
+		{Name: "url", Type: field.TypeString},
+		{Name: "labels", Type: field.TypeJSON, Nullable: true},
+		{Name: "description", Type: field.TypeString, Nullable: true, Size: 2147483647},
+		{Name: "origin", Type: field.TypeString, Default: "cscli"},
+		{Name: "require_signed_directory", Type: field.TypeBool, Default: false},
+		{Name: "expires_at", Type: field.TypeTime, Nullable: true},
+		{Name: "last_fetch_at", Type: field.TypeTime, Nullable: true},
+		{Name: "last_success_at", Type: field.TypeTime, Nullable: true},
+		{Name: "last_error", Type: field.TypeString, Nullable: true, Size: 2147483647},
+		{Name: "next_refresh_at", Type: field.TypeTime},
+		{Name: "warnings", Type: field.TypeJSON, Nullable: true},
+		{Name: "etag", Type: field.TypeString, Nullable: true, Size: 2147483647},
+	}
+	// BotAuthDirectoriesTable holds the schema information for the "bot_auth_directories" table.
+	BotAuthDirectoriesTable = &schema.Table{
+		Name:       "bot_auth_directories",
+		Columns:    BotAuthDirectoriesColumns,
+		PrimaryKey: []*schema.Column{BotAuthDirectoriesColumns[0]},
+		Indexes: []*schema.Index{
+			{
+				Name:    "botauthdirectory_name",
+				Unique:  true,
+				Columns: []*schema.Column{BotAuthDirectoriesColumns[3]},
+			},
+			{
+				Name:    "botauthdirectory_url",
+				Unique:  true,
+				Columns: []*schema.Column{BotAuthDirectoriesColumns[4]},
+			},
+			{
+				Name:    "botauthdirectory_next_refresh_at",
+				Unique:  false,
+				Columns: []*schema.Column{BotAuthDirectoriesColumns[13]},
+			},
+		},
+	}
+	// BotAuthKeysColumns holds the columns for the "bot_auth_keys" table.
+	BotAuthKeysColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeInt, Increment: true},
+		{Name: "thumbprint", Type: field.TypeString},
+		{Name: "jwk", Type: field.TypeString, Size: 2147483647},
+		{Name: "nbf", Type: field.TypeInt64, Nullable: true},
+		{Name: "exp", Type: field.TypeInt64, Nullable: true},
+		{Name: "directory_signed", Type: field.TypeBool},
+		{Name: "supported", Type: field.TypeBool},
+		{Name: "directory_id", Type: field.TypeInt},
+	}
+	// BotAuthKeysTable holds the schema information for the "bot_auth_keys" table.
+	BotAuthKeysTable = &schema.Table{
+		Name:       "bot_auth_keys",
+		Columns:    BotAuthKeysColumns,
+		PrimaryKey: []*schema.Column{BotAuthKeysColumns[0]},
+		ForeignKeys: []*schema.ForeignKey{
+			{
+				Symbol:     "bot_auth_keys_bot_auth_directories_keys",
+				Columns:    []*schema.Column{BotAuthKeysColumns[7]},
+				RefColumns: []*schema.Column{BotAuthDirectoriesColumns[0]},
+				OnDelete:   schema.Cascade,
+			},
+		},
+		Indexes: []*schema.Index{
+			{
+				Name:    "botauthkey_directory_id_thumbprint",
+				Unique:  true,
+				Columns: []*schema.Column{BotAuthKeysColumns[7], BotAuthKeysColumns[1]},
+			},
+		},
+	}
 	// BouncersColumns holds the columns for the "bouncers" table.
 	BouncersColumns = []*schema.Column{
 		{Name: "id", Type: field.TypeInt, Increment: true},
@@ -421,6 +495,8 @@ var (
 		AlertsTable,
 		AllowListsTable,
 		AllowListItemsTable,
+		BotAuthDirectoriesTable,
+		BotAuthKeysTable,
 		BouncersTable,
 		ConfigItemsTable,
 		DecisionsTable,
@@ -435,6 +511,7 @@ var (
 
 func init() {
 	AlertsTable.ForeignKeys[0].RefTable = MachinesTable
+	BotAuthKeysTable.ForeignKeys[0].RefTable = BotAuthDirectoriesTable
 	DecisionsTable.ForeignKeys[0].RefTable = AlertsTable
 	EventsTable.ForeignKeys[0].RefTable = AlertsTable
 	MetaTable.ForeignKeys[0].RefTable = AlertsTable

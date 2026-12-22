@@ -39,6 +39,7 @@ type APIServer struct {
 	dbClient       *database.Client
 	controller     *controllers.Controller
 	flushScheduler gocron.Scheduler
+	botAuthCron    gocron.Scheduler
 	router         *gin.Engine
 	httpServer     *http.Server
 	apic           *apic
@@ -242,11 +243,18 @@ func NewServer(ctx context.Context, config *csconfig.LocalApiServerCfg, accessLo
 
 	controller.TrustedIPs = trustedIPs
 
+	// Started last: nothing after it can fail and leave the job running.
+	botAuthCron, err := startBotAuthRefresher(ctx, dbClient, log.WithField("component", "botauth"))
+	if err != nil {
+		return nil, fmt.Errorf("starting bot auth refresher: %w", err)
+	}
+
 	return &APIServer{
 		cfg:            config,
 		dbClient:       dbClient,
 		controller:     controller,
 		flushScheduler: flushScheduler,
+		botAuthCron:    botAuthCron,
 		router:         router,
 		apic:           apiClient,
 		papi:           papiClient,
@@ -509,6 +517,11 @@ func (s *APIServer) Close() {
 
 	if s.papi != nil {
 		s.papi.Shutdown() // papi also uses the dbClient
+	}
+
+	// Stopped before the database closes: a refresh in flight writes to it.
+	if s.botAuthCron != nil {
+		_ = s.botAuthCron.Shutdown()
 	}
 
 	s.dbClient.Close()
