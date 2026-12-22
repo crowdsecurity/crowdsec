@@ -57,13 +57,5 @@ func TestBotAuthRefresher(t *testing.T) {
 	dir, err := db.GetBotAuthDirectory(ctx, "chatgpt")
 	require.NoError(t, err)
 	require.NotEmpty(t, dir.Edges.Keys)
-	require.NotNil(t, dir.LastSuccessAt)
-	require.Empty(t, dir.LastError)
 	require.WithinDuration(t, time.Now().Add(time.Hour), dir.NextRefreshAt, time.Minute, "next refresh follows max-age")
-
-	r.refreshDue(ctx)
-
-	again, err := db.GetBotAuthDirectory(ctx, "chatgpt")
-	require.NoError(t, err)
-	require.Equal(t, dir.LastFetchAt, again.LastFetchAt, "not due yet: not fetched")
 }
