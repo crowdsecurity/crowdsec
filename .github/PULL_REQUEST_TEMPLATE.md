@@ -8,8 +8,9 @@ Fixes #
 
 ## How it was tested
 
-<!-- The commands you ran and the tail of their real output, and/or what you exercised by
-     hand in a local test env. If this PR needs no tests (docs, packaging, CI), say so. -->
+<!-- What you exercised in a running crowdsec instance, with what data, and what you saw.
+     Unit/functional test output alone is not enough. If this PR needs no tests
+     (docs, packaging, CI), say so. -->
 
 ```
 
