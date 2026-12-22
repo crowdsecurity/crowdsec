@@ -32,7 +32,6 @@ func TestFieldValue(t *testing.T) {
 		{name: "key absent from dictionary", h: http.Header{"Signature-Agent": {`a="https://x.test"`}}, item: `"signature-agent";key="b"`, wantErr: errComponent},
 		{name: "sf re-serializes a known dictionary", h: http.Header{"Content-Digest": {"sha-256=:AAAA:,  sha-512=:BBBB:"}}, item: `"content-digest";sf`, want: "sha-256=:AAAA:, sha-512=:BBBB:"},
 		{name: "sf on an unknown field", h: http.Header{"X-A": {"1"}}, item: `"x-a";sf`, wantErr: errComponentUnsupported},
-		{name: "hop header", h: http.Header{"Transfer-Encoding": {"chunked"}}, item: `"transfer-encoding"`, wantErr: errComponentUnsupported},
 		{name: "trailer", h: http.Header{"X-A": {"1"}}, item: `"x-a";tr`, wantErr: errComponentUnsupported},
 		{name: "unknown parameter", h: http.Header{"X-A": {"1"}}, item: `"x-a";zz`, wantErr: errComponent},
 	}

@@ -17,19 +17,6 @@ var (
 	errComponent            = errors.New("invalid component")
 )
 
-// hopHeaders describe the bouncer-to-WAF request, not the client's: a signature
-// covering them cannot be checked.
-var hopHeaders = map[string]bool{
-	"connection":        true,
-	"content-length":    true,
-	"keep-alive":        true,
-	"proxy-connection":  true,
-	"te":                true,
-	"trailer":           true,
-	"transfer-encoding": true,
-	"upgrade":           true,
-}
-
 // Fields we know to be Dictionaries, the only ones `sf` can re-serialize.
 var dictionaryFields = map[string]bool{
 	"accept-signature":    true,
@@ -116,10 +103,6 @@ func fieldValue(h http.Header, authority, name string, params *httpsfv.Params) (
 
 	if bs && (sf || key != "") {
 		return "", fmt.Errorf("%w: bs with sf or key", errComponent)
-	}
-
-	if hopHeaders[name] {
-		return "", fmt.Errorf("%w: %s describes the bouncer hop", errComponentUnsupported, name)
 	}
 
 	var lines []string
