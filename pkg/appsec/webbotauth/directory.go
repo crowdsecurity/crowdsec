@@ -43,7 +43,6 @@ type Directory struct {
 }
 
 // dirURL must come from NormalizeURL: the proof's @authority is taken from it as is.
-// Never conditional: a 304 carries no body, so the directory proof could not be rechecked.
 func Fetch(ctx context.Context, c *http.Client, dirURL string, now time.Time) (*Directory, error) {
 	ctx, cancel := context.WithTimeout(ctx, FetchTimeout)
 	defer cancel()
