@@ -18,7 +18,7 @@ func DownloadDataIfNeeded(ctx context.Context, hub *cwhub.Hub, item *cwhub.Item,
 
 	defer itemFile.Close()
 
-	needReload, err := downloadDataSet(ctx, hub.GetDataDir(), force, itemFile)
+	needReload, err := downloadDataSet(ctx, hub.GetDataDir(), force, itemFile, nil)
 	if err != nil {
 		return needReload, fmt.Errorf("while downloading data for %s: %w", item.State.LocalPath, err)
 	}
@@ -45,9 +45,17 @@ func (*DataRefreshCommand) Prepare(_ *ActionPlan) (bool, error) {
 func (c *DataRefreshCommand) Run(ctx context.Context, plan *ActionPlan) error {
 	for _, itemType := range cwhub.ItemTypes {
 		for _, item := range plan.hub.GetInstalledByType(itemType, true) {
-			needReload, err := DownloadDataIfNeeded(ctx, plan.hub, item, c.Force)
+			itemFile, err := os.Open(item.State.LocalPath)
 			if err != nil {
-				return err
+				return fmt.Errorf("while opening %s: %w", item.State.LocalPath, err)
+			}
+
+			needReload, err := downloadDataSet(ctx, plan.hub.GetDataDir(), c.Force, itemFile, plan.dataProvider)
+
+			itemFile.Close()
+
+			if err != nil {
+				return fmt.Errorf("while downloading data for %s: %w", item.State.LocalPath, err)
 			}
 
 			plan.ReloadNeeded = plan.ReloadNeeded || needReload
