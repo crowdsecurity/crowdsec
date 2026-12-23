@@ -27,9 +27,8 @@ type LogProcessorsMetrics struct {
 	// features enabled on the log processor (log_processor, waf, bot_detection), plus those of the LAPI it runs with in the same process (lapi, capi, papi)
 	Features []string `json:"features"`
 
-	// hub items
-	// Required: true
-	HubItems HubItems `json:"hub_items"`
+	// omitted by the LAPI when unchanged since its last push accepted by the CAPI
+	HubItems HubItems `json:"hub_items,omitempty"`
 
 	// last push date
 	LastPush int64 `json:"last_push,omitempty"`
@@ -56,7 +55,7 @@ func (m *LogProcessorsMetrics) UnmarshalJSON(raw []byte) error {
 
 		Features []string `json:"features"`
 
-		HubItems HubItems `json:"hub_items"`
+		HubItems HubItems `json:"hub_items,omitempty"`
 
 		LastPush int64 `json:"last_push,omitempty"`
 
@@ -97,7 +96,7 @@ func (m LogProcessorsMetrics) MarshalJSON() ([]byte, error) {
 
 		Features []string `json:"features"`
 
-		HubItems HubItems `json:"hub_items"`
+		HubItems HubItems `json:"hub_items,omitempty"`
 
 		LastPush int64 `json:"last_push,omitempty"`
 
@@ -160,8 +159,8 @@ func (m *LogProcessorsMetrics) validateDatasources(formats strfmt.Registry) erro
 
 func (m *LogProcessorsMetrics) validateHubItems(formats strfmt.Registry) error {
 
-	if err := validate.Required("hub_items", "body", m.HubItems); err != nil {
-		return err
+	if swag.IsZero(m.HubItems) { // not required
+		return nil
 	}
 
 	if m.HubItems != nil {
@@ -198,6 +197,10 @@ func (m *LogProcessorsMetrics) ContextValidate(ctx context.Context, formats strf
 }
 
 func (m *LogProcessorsMetrics) contextValidateHubItems(ctx context.Context, formats strfmt.Registry) error {
+
+	if swag.IsZero(m.HubItems) { // not required
+		return nil
+	}
 
 	if err := m.HubItems.ContextValidate(ctx, formats); err != nil {
 		if ve, ok := err.(*errors.Validation); ok {
