@@ -399,11 +399,10 @@ func when(t *strfmt.DateTime) string {
 	return csformat.LocalTime(time.Time(*t)).Format(strfmt.RFC3339Millis)
 }
 
-// unix shows a JWK nbf/exp as published: a value in milliseconds stays visibly wrong.
 func unix(v *int64) string {
 	if v == nil {
 		return "-"
 	}
 
-	return strconv.FormatInt(*v, 10) + " (" + time.Unix(*v, 0).UTC().Format(time.RFC3339) + ")"
+	return csformat.LocalTime(time.Unix(*v, 0)).Format(time.RFC3339)
 }
