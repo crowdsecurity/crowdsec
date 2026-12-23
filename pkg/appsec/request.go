@@ -661,7 +661,7 @@ func NewParsedRequestFromRequest(r *http.Request, logger *log.Entry, bodySetting
 		ProtocolErrors:       protocolErrors,
 		Args:                 exprhelpers.ParseQuery(parsedURL.RawQuery),
 		TransferEncoding:     r.TransferEncoding,
-		ResponseChannel:      make(chan AppsecTempResponse),
+		ResponseChannel:      make(chan AppsecTempResponse, 1), // Allow a late reply after the handler leaves.
 		RemoteAddrNormalized: normalizeRemoteAddr(r.RemoteAddr),
 		HTTPRequest:          originalHTTPRequest,
 	}, nil
