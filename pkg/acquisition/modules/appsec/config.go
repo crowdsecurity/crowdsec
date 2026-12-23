@@ -312,7 +312,14 @@ func (w *Source) Configure(ctx context.Context, yamlConfig []byte, logger *log.E
 
 	// We don´t use the wrapper provided by coraza because we want to fully control what happens when a rule match to send the information in crowdsec
 	w.mux.HandleFunc(w.config.Path, w.appsecHandler)
-	w.mux.HandleFunc(strings.TrimRight(w.config.Path, "/")+csaPath, w.csaHandler)
+
+	if err := w.buildCapabilities(); err != nil {
+		return fmt.Errorf("unable to build capabilities: %w", err)
+	}
+
+	basePath := strings.TrimRight(w.config.Path, "/")
+	w.mux.HandleFunc(basePath+csaPath, w.csaHandler)
+	w.mux.HandleFunc(basePath+capabilitiesPath, w.capabilitiesHandler)
 
 	caCertPath := ""
 
@@ -479,6 +486,8 @@ func (w *Source) writeVerdict(rw http.ResponseWriter, response appsec.AppsecTemp
 	statusCode, appsecResponse := w.AppsecRuntime.GenerateResponse(response, logger)
 	logger.Debugf("Response: %+v", appsecResponse)
 
+	// Tells the bouncer to fetch the capabilities again when it changes.
+	rw.Header().Set(capabilitiesHeaderName, w.capabilitiesETag)
 	rw.WriteHeader(statusCode)
 
 	body, err := json.Marshal(appsecResponse)

@@ -100,7 +100,7 @@ func (w *Source) csaHandler(rw http.ResponseWriter, r *http.Request) {
 		rw.WriteHeader(http.StatusUnauthorized)
 	case errors.Is(decodeErr, csa.ErrUnsupportedVersion):
 		w.logger.Errorf("Request from '%s': %s", r.RemoteAddr, decodeErr)
-		rw.WriteHeader(http.StatusUnsupportedMediaType)
+		w.writeCapabilities(rw, http.StatusUnsupportedMediaType)
 	case decodeErr != nil:
 		w.blockMalformed(rw, r, decodeErr)
 	default:

@@ -410,10 +410,7 @@ func readRequestBody(r *http.Request, bodySettings BodySettings, logger *log.Ent
 func applyBodySettings(body []byte, oversized bool, contentEncoding []string, bodySettings BodySettings, logger *log.Entry) (kept []byte, truncated, exceeded bool) {
 	maxSize := bodySettings.EffectiveMaxSize()
 
-	action := bodySettings.Action
-	if action == "" {
-		action = BodySizeActionDrop
-	}
+	action := bodySettings.EffectiveAction()
 
 	kept = body
 	if oversized {
