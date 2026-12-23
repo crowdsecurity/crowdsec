@@ -178,7 +178,6 @@ web_bot_auth:
 	require.NoError(t, err)
 	require.Equal(t, time.Hour, rt.WebBotAuth.MaxLifetime, "set by the first config")
 	require.Equal(t, webbotauth.UnavailableBodyIgnore, rt.WebBotAuth.UnavailableBody, "set by the second config")
-	require.Equal(t, webbotauth.DefaultMaxSignatures, rt.WebBotAuth.MaxSignatures)
 
 	bad := newTestConfig()
 	require.NoError(t, bad.LoadByPath(writeTempYAML(t, `

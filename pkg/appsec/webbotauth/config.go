@@ -17,25 +17,20 @@ const (
 const (
 	DefaultMaxLifetime     = 24 * time.Hour
 	DefaultClockSkew       = 60 * time.Second
-	DefaultMaxSignatures   = 3
 	DefaultUnavailableBody = UnavailableBodyInvalid
 )
 
 // Config is the web_bot_auth block of an appsec-config. Fields are pointers so
 // several appsec-configs can each set some of them (see MergeFrom).
 type Config struct {
-	MaxLifetime *time.Duration `yaml:"max_lifetime"`
-	ClockSkew   *time.Duration `yaml:"clock_skew"`
-	// Not documented: neither the draft nor RFC 9421 sets a cap, ours only
-	// bounds the cost of requests stuffed with fake signatures.
-	MaxSignatures   *int    `yaml:"max_signatures"`
-	UnavailableBody *string `yaml:"unavailable_body"`
+	MaxLifetime     *time.Duration `yaml:"max_lifetime"`
+	ClockSkew       *time.Duration `yaml:"clock_skew"`
+	UnavailableBody *string        `yaml:"unavailable_body"`
 }
 
 type Settings struct {
 	MaxLifetime     time.Duration
 	ClockSkew       time.Duration
-	MaxSignatures   int
 	UnavailableBody string
 }
 
@@ -48,10 +43,6 @@ func (c *Config) MergeFrom(other *Config) {
 		c.ClockSkew = other.ClockSkew
 	}
 
-	if other.MaxSignatures != nil {
-		c.MaxSignatures = other.MaxSignatures
-	}
-
 	if other.UnavailableBody != nil {
 		c.UnavailableBody = other.UnavailableBody
 	}
@@ -61,7 +52,6 @@ func (c *Config) Settings() (Settings, error) {
 	s := Settings{
 		MaxLifetime:     DefaultMaxLifetime,
 		ClockSkew:       DefaultClockSkew,
-		MaxSignatures:   DefaultMaxSignatures,
 		UnavailableBody: DefaultUnavailableBody,
 	}
 
@@ -83,14 +73,6 @@ func (c *Config) Settings() (Settings, error) {
 		}
 
 		s.ClockSkew = *c.ClockSkew
-	}
-
-	if c.MaxSignatures != nil {
-		if *c.MaxSignatures < 1 {
-			return Settings{}, errors.New("web_bot_auth.max_signatures must be at least 1")
-		}
-
-		s.MaxSignatures = *c.MaxSignatures
 	}
 
 	if c.UnavailableBody != nil {

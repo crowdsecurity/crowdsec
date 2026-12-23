@@ -36,6 +36,10 @@ const (
 
 const tagWebBotAuth = "web-bot-auth"
 
+// Neither the draft nor RFC 9421 sets a cap; this only bounds the cost of requests
+// stuffed with fake signatures.
+const maxSignatures = 3
+
 type Entry struct {
 	Name   string
 	URL    string
@@ -110,7 +114,7 @@ func (v *Verifier) Verify(r *RequestView, now time.Time) *Result {
 	results := make([]SignatureResult, 0, len(signed))
 
 	for i, in := range signed {
-		if i >= v.settings.MaxSignatures {
+		if i >= maxSignatures {
 			// Not ignored: a forged signature past the cap must still spoil the result.
 			results = append(results, SignatureResult{Label: in.label, Status: StatusUnsupported, Reason: ReasonTooManySignatures})
 			continue

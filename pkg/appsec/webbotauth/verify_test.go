@@ -348,11 +348,12 @@ func TestVerify(t *testing.T) {
 			name: "signatures past the cap spoil the result",
 			build: func(t *testing.T) *RequestView {
 				r := newRequest(agent)
-				bot.sign(t, r, "sig1", covered, baseParams(bot.key.Thumbprint))
-				bot.sign(t, r, "sig2", covered, baseParams(bot.key.Thumbprint))
+				for i := range maxSignatures + 1 {
+					bot.sign(t, r, fmt.Sprintf("sig%d", i), covered, baseParams(bot.key.Thumbprint))
+				}
+
 				return r
 			},
-			settings:   func(s *Settings) { s.MaxSignatures = 1 },
 			wantStatus: StatusUnsupported, wantReason: ReasonTooManySignatures,
 		},
 	}
