@@ -61,11 +61,27 @@ if [ "$1" = configure ]; then
 
     echo "Creating acquisition configuration"
     cscli setup unattended
+fi
 
-    systemctl --quiet is-enabled crowdsec || systemctl unmask crowdsec && systemctl enable crowdsec
+#DEBHELPER#
 
-    systemctl enable --now crowdsec-hubupdate.timer >/dev/null 2>&1 || true
+# What dh_installsystemd would generate, but older debhelper only finds units in
+# lib/systemd/system, and moving this one there loses it on merged-/usr upgrades.
+case "$1" in
+    configure|abort-upgrade|abort-deconfigure|abort-remove)
+        if deb-systemd-helper --quiet was-enabled crowdsec-hubupdate.timer; then
+            deb-systemd-helper enable crowdsec-hubupdate.timer >/dev/null || true
+        else
+            deb-systemd-helper update-state crowdsec-hubupdate.timer >/dev/null || true
+        fi
+        if [ -d /run/systemd/system ]; then
+            systemctl --system daemon-reload >/dev/null || true
+            deb-systemd-invoke start crowdsec-hubupdate.timer >/dev/null || true
+        fi
+        ;;
+esac
 
+if [ "$1" = configure ]; then
     LAPI=true
     API=$(cscli config show --key "Config.API.Server")
     if [ "$API" = "nil" ] ; then
@@ -81,11 +97,13 @@ if [ "$1" = configure ]; then
         PORT=${URI##*:}
     fi
     # Start if lapi disabled, or if port is unspecified, or if port is free.
-    if [ "$LAPI" = false ] || [ -z "$PORT" ] || [ -z "$(ss -nlt "sport = ${PORT}" 2>/dev/null | grep -v ^State || true)" ]  ; then
-        systemctl start crowdsec
-    else
-        echo "Not attempting to start crowdsec, port ${PORT} is already used or lapi was disabled"
-        echo "This port is configured through /etc/crowdsec/config.yaml and /etc/crowdsec/local_api_credentials.yaml"
+    if [ -d /run/systemd/system ]; then
+        if [ "$LAPI" = false ] || [ -z "$PORT" ] || [ -z "$(ss -nlt "sport = ${PORT}" 2>/dev/null | grep -v ^State || true)" ]  ; then
+            deb-systemd-invoke start crowdsec.service
+        else
+            echo "Not attempting to start crowdsec, port ${PORT} is already used or lapi was disabled"
+            echo "This port is configured through /etc/crowdsec/config.yaml and /etc/crowdsec/local_api_credentials.yaml"
+        fi
     fi
 
     GREEN=$(printf '\033[0;32m')
