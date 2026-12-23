@@ -14,6 +14,8 @@ import (
 	"github.com/crowdsecurity/crowdsec/pkg/database/ent/alert"
 	"github.com/crowdsecurity/crowdsec/pkg/database/ent/allowlist"
 	"github.com/crowdsecurity/crowdsec/pkg/database/ent/allowlistitem"
+	"github.com/crowdsecurity/crowdsec/pkg/database/ent/botauthdirectory"
+	"github.com/crowdsecurity/crowdsec/pkg/database/ent/botauthkey"
 	"github.com/crowdsecurity/crowdsec/pkg/database/ent/bouncer"
 	"github.com/crowdsecurity/crowdsec/pkg/database/ent/configitem"
 	"github.com/crowdsecurity/crowdsec/pkg/database/ent/decision"
@@ -35,17 +37,19 @@ const (
 	OpUpdateOne = ent.OpUpdateOne
 
 	// Node types.
-	TypeAlert         = "Alert"
-	TypeAllowList     = "AllowList"
-	TypeAllowListItem = "AllowListItem"
-	TypeBouncer       = "Bouncer"
-	TypeConfigItem    = "ConfigItem"
-	TypeDecision      = "Decision"
-	TypeEvent         = "Event"
-	TypeLock          = "Lock"
-	TypeMachine       = "Machine"
-	TypeMeta          = "Meta"
-	TypeMetric        = "Metric"
+	TypeAlert            = "Alert"
+	TypeAllowList        = "AllowList"
+	TypeAllowListItem    = "AllowListItem"
+	TypeBotAuthDirectory = "BotAuthDirectory"
+	TypeBotAuthKey       = "BotAuthKey"
+	TypeBouncer          = "Bouncer"
+	TypeConfigItem       = "ConfigItem"
+	TypeDecision         = "Decision"
+	TypeEvent            = "Event"
+	TypeLock             = "Lock"
+	TypeMachine          = "Machine"
+	TypeMeta             = "Meta"
+	TypeMetric           = "Metric"
 )
 
 // AlertMutation represents an operation that mutates the Alert nodes in the graph.
@@ -4471,6 +4475,2113 @@ func (m *AllowListItemMutation) ResetEdge(name string) error {
 		return nil
 	}
 	return fmt.Errorf("unknown AllowListItem edge %s", name)
+}
+
+// BotAuthDirectoryMutation represents an operation that mutates the BotAuthDirectory nodes in the graph.
+type BotAuthDirectoryMutation struct {
+	config
+	op                       Op
+	typ                      string
+	id                       *int
+	created_at               *time.Time
+	updated_at               *time.Time
+	name                     *string
+	url                      *string
+	labels                   *[]string
+	appendlabels             []string
+	description              *string
+	origin                   *string
+	require_signed_directory *bool
+	expires_at               *time.Time
+	last_fetch_at            *time.Time
+	last_success_at          *time.Time
+	last_error               *string
+	next_refresh_at          *time.Time
+	warnings                 *[]string
+	appendwarnings           []string
+	clearedFields            map[string]struct{}
+	keys                     map[int]struct{}
+	removedkeys              map[int]struct{}
+	clearedkeys              bool
+	done                     bool
+	oldValue                 func(context.Context) (*BotAuthDirectory, error)
+	predicates               []predicate.BotAuthDirectory
+}
+
+var _ ent.Mutation = (*BotAuthDirectoryMutation)(nil)
+
+// botauthdirectoryOption allows management of the mutation configuration using functional options.
+type botauthdirectoryOption func(*BotAuthDirectoryMutation)
+
+// newBotAuthDirectoryMutation creates new mutation for the BotAuthDirectory entity.
+func newBotAuthDirectoryMutation(c config, op Op, opts ...botauthdirectoryOption) *BotAuthDirectoryMutation {
+	m := &BotAuthDirectoryMutation{
+		config:        c,
+		op:            op,
+		typ:           TypeBotAuthDirectory,
+		clearedFields: make(map[string]struct{}),
+	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
+}
+
+// withBotAuthDirectoryID sets the ID field of the mutation.
+func withBotAuthDirectoryID(id int) botauthdirectoryOption {
+	return func(m *BotAuthDirectoryMutation) {
+		var (
+			err   error
+			once  sync.Once
+			value *BotAuthDirectory
+		)
+		m.oldValue = func(ctx context.Context) (*BotAuthDirectory, error) {
+			once.Do(func() {
+				if m.done {
+					err = errors.New("querying old values post mutation is not allowed")
+				} else {
+					value, err = m.Client().BotAuthDirectory.Get(ctx, id)
+				}
+			})
+			return value, err
+		}
+		m.id = &id
+	}
+}
+
+// withBotAuthDirectory sets the old BotAuthDirectory of the mutation.
+func withBotAuthDirectory(node *BotAuthDirectory) botauthdirectoryOption {
+	return func(m *BotAuthDirectoryMutation) {
+		m.oldValue = func(context.Context) (*BotAuthDirectory, error) {
+			return node, nil
+		}
+		m.id = &node.ID
+	}
+}
+
+// Client returns a new `ent.Client` from the mutation. If the mutation was
+// executed in a transaction (ent.Tx), a transactional client is returned.
+func (m BotAuthDirectoryMutation) Client() *Client {
+	client := &Client{config: m.config}
+	client.init()
+	return client
+}
+
+// Tx returns an `ent.Tx` for mutations that were executed in transactions;
+// it returns an error otherwise.
+func (m BotAuthDirectoryMutation) Tx() (*Tx, error) {
+	if _, ok := m.driver.(*txDriver); !ok {
+		return nil, errors.New("ent: mutation is not running in a transaction")
+	}
+	tx := &Tx{config: m.config}
+	tx.init()
+	return tx, nil
+}
+
+// ID returns the ID value in the mutation. Note that the ID is only available
+// if it was provided to the builder or after it was returned from the database.
+func (m *BotAuthDirectoryMutation) ID() (id int, exists bool) {
+	if m.id == nil {
+		return
+	}
+	return *m.id, true
+}
+
+// IDs queries the database and returns the entity ids that match the mutation's predicate.
+// That means, if the mutation is applied within a transaction with an isolation level such
+// as sql.LevelSerializable, the returned ids match the ids of the rows that will be updated
+// or updated by the mutation.
+func (m *BotAuthDirectoryMutation) IDs(ctx context.Context) ([]int, error) {
+	switch {
+	case m.op.Is(OpUpdateOne | OpDeleteOne):
+		id, exists := m.ID()
+		if exists {
+			return []int{id}, nil
+		}
+		fallthrough
+	case m.op.Is(OpUpdate | OpDelete):
+		return m.Client().BotAuthDirectory.Query().Where(m.predicates...).IDs(ctx)
+	default:
+		return nil, fmt.Errorf("IDs is not allowed on %s operations", m.op)
+	}
+}
+
+// SetCreatedAt sets the "created_at" field.
+func (m *BotAuthDirectoryMutation) SetCreatedAt(t time.Time) {
+	m.created_at = &t
+}
+
+// CreatedAt returns the value of the "created_at" field in the mutation.
+func (m *BotAuthDirectoryMutation) CreatedAt() (r time.Time, exists bool) {
+	v := m.created_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCreatedAt returns the old "created_at" field's value of the BotAuthDirectory entity.
+// If the BotAuthDirectory object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *BotAuthDirectoryMutation) OldCreatedAt(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCreatedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCreatedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCreatedAt: %w", err)
+	}
+	return oldValue.CreatedAt, nil
+}
+
+// ResetCreatedAt resets all changes to the "created_at" field.
+func (m *BotAuthDirectoryMutation) ResetCreatedAt() {
+	m.created_at = nil
+}
+
+// SetUpdatedAt sets the "updated_at" field.
+func (m *BotAuthDirectoryMutation) SetUpdatedAt(t time.Time) {
+	m.updated_at = &t
+}
+
+// UpdatedAt returns the value of the "updated_at" field in the mutation.
+func (m *BotAuthDirectoryMutation) UpdatedAt() (r time.Time, exists bool) {
+	v := m.updated_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldUpdatedAt returns the old "updated_at" field's value of the BotAuthDirectory entity.
+// If the BotAuthDirectory object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *BotAuthDirectoryMutation) OldUpdatedAt(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldUpdatedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldUpdatedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldUpdatedAt: %w", err)
+	}
+	return oldValue.UpdatedAt, nil
+}
+
+// ResetUpdatedAt resets all changes to the "updated_at" field.
+func (m *BotAuthDirectoryMutation) ResetUpdatedAt() {
+	m.updated_at = nil
+}
+
+// SetName sets the "name" field.
+func (m *BotAuthDirectoryMutation) SetName(s string) {
+	m.name = &s
+}
+
+// Name returns the value of the "name" field in the mutation.
+func (m *BotAuthDirectoryMutation) Name() (r string, exists bool) {
+	v := m.name
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldName returns the old "name" field's value of the BotAuthDirectory entity.
+// If the BotAuthDirectory object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *BotAuthDirectoryMutation) OldName(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldName is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldName requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldName: %w", err)
+	}
+	return oldValue.Name, nil
+}
+
+// ResetName resets all changes to the "name" field.
+func (m *BotAuthDirectoryMutation) ResetName() {
+	m.name = nil
+}
+
+// SetURL sets the "url" field.
+func (m *BotAuthDirectoryMutation) SetURL(s string) {
+	m.url = &s
+}
+
+// URL returns the value of the "url" field in the mutation.
+func (m *BotAuthDirectoryMutation) URL() (r string, exists bool) {
+	v := m.url
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldURL returns the old "url" field's value of the BotAuthDirectory entity.
+// If the BotAuthDirectory object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *BotAuthDirectoryMutation) OldURL(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldURL is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldURL requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldURL: %w", err)
+	}
+	return oldValue.URL, nil
+}
+
+// ResetURL resets all changes to the "url" field.
+func (m *BotAuthDirectoryMutation) ResetURL() {
+	m.url = nil
+}
+
+// SetLabels sets the "labels" field.
+func (m *BotAuthDirectoryMutation) SetLabels(s []string) {
+	m.labels = &s
+	m.appendlabels = nil
+}
+
+// Labels returns the value of the "labels" field in the mutation.
+func (m *BotAuthDirectoryMutation) Labels() (r []string, exists bool) {
+	v := m.labels
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldLabels returns the old "labels" field's value of the BotAuthDirectory entity.
+// If the BotAuthDirectory object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *BotAuthDirectoryMutation) OldLabels(ctx context.Context) (v []string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldLabels is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldLabels requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldLabels: %w", err)
+	}
+	return oldValue.Labels, nil
+}
+
+// AppendLabels adds s to the "labels" field.
+func (m *BotAuthDirectoryMutation) AppendLabels(s []string) {
+	m.appendlabels = append(m.appendlabels, s...)
+}
+
+// AppendedLabels returns the list of values that were appended to the "labels" field in this mutation.
+func (m *BotAuthDirectoryMutation) AppendedLabels() ([]string, bool) {
+	if len(m.appendlabels) == 0 {
+		return nil, false
+	}
+	return m.appendlabels, true
+}
+
+// ClearLabels clears the value of the "labels" field.
+func (m *BotAuthDirectoryMutation) ClearLabels() {
+	m.labels = nil
+	m.appendlabels = nil
+	m.clearedFields[botauthdirectory.FieldLabels] = struct{}{}
+}
+
+// LabelsCleared returns if the "labels" field was cleared in this mutation.
+func (m *BotAuthDirectoryMutation) LabelsCleared() bool {
+	_, ok := m.clearedFields[botauthdirectory.FieldLabels]
+	return ok
+}
+
+// ResetLabels resets all changes to the "labels" field.
+func (m *BotAuthDirectoryMutation) ResetLabels() {
+	m.labels = nil
+	m.appendlabels = nil
+	delete(m.clearedFields, botauthdirectory.FieldLabels)
+}
+
+// SetDescription sets the "description" field.
+func (m *BotAuthDirectoryMutation) SetDescription(s string) {
+	m.description = &s
+}
+
+// Description returns the value of the "description" field in the mutation.
+func (m *BotAuthDirectoryMutation) Description() (r string, exists bool) {
+	v := m.description
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldDescription returns the old "description" field's value of the BotAuthDirectory entity.
+// If the BotAuthDirectory object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *BotAuthDirectoryMutation) OldDescription(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldDescription is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldDescription requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldDescription: %w", err)
+	}
+	return oldValue.Description, nil
+}
+
+// ClearDescription clears the value of the "description" field.
+func (m *BotAuthDirectoryMutation) ClearDescription() {
+	m.description = nil
+	m.clearedFields[botauthdirectory.FieldDescription] = struct{}{}
+}
+
+// DescriptionCleared returns if the "description" field was cleared in this mutation.
+func (m *BotAuthDirectoryMutation) DescriptionCleared() bool {
+	_, ok := m.clearedFields[botauthdirectory.FieldDescription]
+	return ok
+}
+
+// ResetDescription resets all changes to the "description" field.
+func (m *BotAuthDirectoryMutation) ResetDescription() {
+	m.description = nil
+	delete(m.clearedFields, botauthdirectory.FieldDescription)
+}
+
+// SetOrigin sets the "origin" field.
+func (m *BotAuthDirectoryMutation) SetOrigin(s string) {
+	m.origin = &s
+}
+
+// Origin returns the value of the "origin" field in the mutation.
+func (m *BotAuthDirectoryMutation) Origin() (r string, exists bool) {
+	v := m.origin
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldOrigin returns the old "origin" field's value of the BotAuthDirectory entity.
+// If the BotAuthDirectory object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *BotAuthDirectoryMutation) OldOrigin(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldOrigin is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldOrigin requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldOrigin: %w", err)
+	}
+	return oldValue.Origin, nil
+}
+
+// ResetOrigin resets all changes to the "origin" field.
+func (m *BotAuthDirectoryMutation) ResetOrigin() {
+	m.origin = nil
+}
+
+// SetRequireSignedDirectory sets the "require_signed_directory" field.
+func (m *BotAuthDirectoryMutation) SetRequireSignedDirectory(b bool) {
+	m.require_signed_directory = &b
+}
+
+// RequireSignedDirectory returns the value of the "require_signed_directory" field in the mutation.
+func (m *BotAuthDirectoryMutation) RequireSignedDirectory() (r bool, exists bool) {
+	v := m.require_signed_directory
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldRequireSignedDirectory returns the old "require_signed_directory" field's value of the BotAuthDirectory entity.
+// If the BotAuthDirectory object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *BotAuthDirectoryMutation) OldRequireSignedDirectory(ctx context.Context) (v bool, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldRequireSignedDirectory is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldRequireSignedDirectory requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldRequireSignedDirectory: %w", err)
+	}
+	return oldValue.RequireSignedDirectory, nil
+}
+
+// ResetRequireSignedDirectory resets all changes to the "require_signed_directory" field.
+func (m *BotAuthDirectoryMutation) ResetRequireSignedDirectory() {
+	m.require_signed_directory = nil
+}
+
+// SetExpiresAt sets the "expires_at" field.
+func (m *BotAuthDirectoryMutation) SetExpiresAt(t time.Time) {
+	m.expires_at = &t
+}
+
+// ExpiresAt returns the value of the "expires_at" field in the mutation.
+func (m *BotAuthDirectoryMutation) ExpiresAt() (r time.Time, exists bool) {
+	v := m.expires_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldExpiresAt returns the old "expires_at" field's value of the BotAuthDirectory entity.
+// If the BotAuthDirectory object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *BotAuthDirectoryMutation) OldExpiresAt(ctx context.Context) (v *time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldExpiresAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldExpiresAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldExpiresAt: %w", err)
+	}
+	return oldValue.ExpiresAt, nil
+}
+
+// ClearExpiresAt clears the value of the "expires_at" field.
+func (m *BotAuthDirectoryMutation) ClearExpiresAt() {
+	m.expires_at = nil
+	m.clearedFields[botauthdirectory.FieldExpiresAt] = struct{}{}
+}
+
+// ExpiresAtCleared returns if the "expires_at" field was cleared in this mutation.
+func (m *BotAuthDirectoryMutation) ExpiresAtCleared() bool {
+	_, ok := m.clearedFields[botauthdirectory.FieldExpiresAt]
+	return ok
+}
+
+// ResetExpiresAt resets all changes to the "expires_at" field.
+func (m *BotAuthDirectoryMutation) ResetExpiresAt() {
+	m.expires_at = nil
+	delete(m.clearedFields, botauthdirectory.FieldExpiresAt)
+}
+
+// SetLastFetchAt sets the "last_fetch_at" field.
+func (m *BotAuthDirectoryMutation) SetLastFetchAt(t time.Time) {
+	m.last_fetch_at = &t
+}
+
+// LastFetchAt returns the value of the "last_fetch_at" field in the mutation.
+func (m *BotAuthDirectoryMutation) LastFetchAt() (r time.Time, exists bool) {
+	v := m.last_fetch_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldLastFetchAt returns the old "last_fetch_at" field's value of the BotAuthDirectory entity.
+// If the BotAuthDirectory object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *BotAuthDirectoryMutation) OldLastFetchAt(ctx context.Context) (v *time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldLastFetchAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldLastFetchAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldLastFetchAt: %w", err)
+	}
+	return oldValue.LastFetchAt, nil
+}
+
+// ClearLastFetchAt clears the value of the "last_fetch_at" field.
+func (m *BotAuthDirectoryMutation) ClearLastFetchAt() {
+	m.last_fetch_at = nil
+	m.clearedFields[botauthdirectory.FieldLastFetchAt] = struct{}{}
+}
+
+// LastFetchAtCleared returns if the "last_fetch_at" field was cleared in this mutation.
+func (m *BotAuthDirectoryMutation) LastFetchAtCleared() bool {
+	_, ok := m.clearedFields[botauthdirectory.FieldLastFetchAt]
+	return ok
+}
+
+// ResetLastFetchAt resets all changes to the "last_fetch_at" field.
+func (m *BotAuthDirectoryMutation) ResetLastFetchAt() {
+	m.last_fetch_at = nil
+	delete(m.clearedFields, botauthdirectory.FieldLastFetchAt)
+}
+
+// SetLastSuccessAt sets the "last_success_at" field.
+func (m *BotAuthDirectoryMutation) SetLastSuccessAt(t time.Time) {
+	m.last_success_at = &t
+}
+
+// LastSuccessAt returns the value of the "last_success_at" field in the mutation.
+func (m *BotAuthDirectoryMutation) LastSuccessAt() (r time.Time, exists bool) {
+	v := m.last_success_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldLastSuccessAt returns the old "last_success_at" field's value of the BotAuthDirectory entity.
+// If the BotAuthDirectory object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *BotAuthDirectoryMutation) OldLastSuccessAt(ctx context.Context) (v *time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldLastSuccessAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldLastSuccessAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldLastSuccessAt: %w", err)
+	}
+	return oldValue.LastSuccessAt, nil
+}
+
+// ClearLastSuccessAt clears the value of the "last_success_at" field.
+func (m *BotAuthDirectoryMutation) ClearLastSuccessAt() {
+	m.last_success_at = nil
+	m.clearedFields[botauthdirectory.FieldLastSuccessAt] = struct{}{}
+}
+
+// LastSuccessAtCleared returns if the "last_success_at" field was cleared in this mutation.
+func (m *BotAuthDirectoryMutation) LastSuccessAtCleared() bool {
+	_, ok := m.clearedFields[botauthdirectory.FieldLastSuccessAt]
+	return ok
+}
+
+// ResetLastSuccessAt resets all changes to the "last_success_at" field.
+func (m *BotAuthDirectoryMutation) ResetLastSuccessAt() {
+	m.last_success_at = nil
+	delete(m.clearedFields, botauthdirectory.FieldLastSuccessAt)
+}
+
+// SetLastError sets the "last_error" field.
+func (m *BotAuthDirectoryMutation) SetLastError(s string) {
+	m.last_error = &s
+}
+
+// LastError returns the value of the "last_error" field in the mutation.
+func (m *BotAuthDirectoryMutation) LastError() (r string, exists bool) {
+	v := m.last_error
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldLastError returns the old "last_error" field's value of the BotAuthDirectory entity.
+// If the BotAuthDirectory object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *BotAuthDirectoryMutation) OldLastError(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldLastError is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldLastError requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldLastError: %w", err)
+	}
+	return oldValue.LastError, nil
+}
+
+// ClearLastError clears the value of the "last_error" field.
+func (m *BotAuthDirectoryMutation) ClearLastError() {
+	m.last_error = nil
+	m.clearedFields[botauthdirectory.FieldLastError] = struct{}{}
+}
+
+// LastErrorCleared returns if the "last_error" field was cleared in this mutation.
+func (m *BotAuthDirectoryMutation) LastErrorCleared() bool {
+	_, ok := m.clearedFields[botauthdirectory.FieldLastError]
+	return ok
+}
+
+// ResetLastError resets all changes to the "last_error" field.
+func (m *BotAuthDirectoryMutation) ResetLastError() {
+	m.last_error = nil
+	delete(m.clearedFields, botauthdirectory.FieldLastError)
+}
+
+// SetNextRefreshAt sets the "next_refresh_at" field.
+func (m *BotAuthDirectoryMutation) SetNextRefreshAt(t time.Time) {
+	m.next_refresh_at = &t
+}
+
+// NextRefreshAt returns the value of the "next_refresh_at" field in the mutation.
+func (m *BotAuthDirectoryMutation) NextRefreshAt() (r time.Time, exists bool) {
+	v := m.next_refresh_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldNextRefreshAt returns the old "next_refresh_at" field's value of the BotAuthDirectory entity.
+// If the BotAuthDirectory object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *BotAuthDirectoryMutation) OldNextRefreshAt(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldNextRefreshAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldNextRefreshAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldNextRefreshAt: %w", err)
+	}
+	return oldValue.NextRefreshAt, nil
+}
+
+// ResetNextRefreshAt resets all changes to the "next_refresh_at" field.
+func (m *BotAuthDirectoryMutation) ResetNextRefreshAt() {
+	m.next_refresh_at = nil
+}
+
+// SetWarnings sets the "warnings" field.
+func (m *BotAuthDirectoryMutation) SetWarnings(s []string) {
+	m.warnings = &s
+	m.appendwarnings = nil
+}
+
+// Warnings returns the value of the "warnings" field in the mutation.
+func (m *BotAuthDirectoryMutation) Warnings() (r []string, exists bool) {
+	v := m.warnings
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldWarnings returns the old "warnings" field's value of the BotAuthDirectory entity.
+// If the BotAuthDirectory object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *BotAuthDirectoryMutation) OldWarnings(ctx context.Context) (v []string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldWarnings is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldWarnings requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldWarnings: %w", err)
+	}
+	return oldValue.Warnings, nil
+}
+
+// AppendWarnings adds s to the "warnings" field.
+func (m *BotAuthDirectoryMutation) AppendWarnings(s []string) {
+	m.appendwarnings = append(m.appendwarnings, s...)
+}
+
+// AppendedWarnings returns the list of values that were appended to the "warnings" field in this mutation.
+func (m *BotAuthDirectoryMutation) AppendedWarnings() ([]string, bool) {
+	if len(m.appendwarnings) == 0 {
+		return nil, false
+	}
+	return m.appendwarnings, true
+}
+
+// ClearWarnings clears the value of the "warnings" field.
+func (m *BotAuthDirectoryMutation) ClearWarnings() {
+	m.warnings = nil
+	m.appendwarnings = nil
+	m.clearedFields[botauthdirectory.FieldWarnings] = struct{}{}
+}
+
+// WarningsCleared returns if the "warnings" field was cleared in this mutation.
+func (m *BotAuthDirectoryMutation) WarningsCleared() bool {
+	_, ok := m.clearedFields[botauthdirectory.FieldWarnings]
+	return ok
+}
+
+// ResetWarnings resets all changes to the "warnings" field.
+func (m *BotAuthDirectoryMutation) ResetWarnings() {
+	m.warnings = nil
+	m.appendwarnings = nil
+	delete(m.clearedFields, botauthdirectory.FieldWarnings)
+}
+
+// AddKeyIDs adds the "keys" edge to the BotAuthKey entity by ids.
+func (m *BotAuthDirectoryMutation) AddKeyIDs(ids ...int) {
+	if m.keys == nil {
+		m.keys = make(map[int]struct{})
+	}
+	for i := range ids {
+		m.keys[ids[i]] = struct{}{}
+	}
+}
+
+// ClearKeys clears the "keys" edge to the BotAuthKey entity.
+func (m *BotAuthDirectoryMutation) ClearKeys() {
+	m.clearedkeys = true
+}
+
+// KeysCleared reports if the "keys" edge to the BotAuthKey entity was cleared.
+func (m *BotAuthDirectoryMutation) KeysCleared() bool {
+	return m.clearedkeys
+}
+
+// RemoveKeyIDs removes the "keys" edge to the BotAuthKey entity by IDs.
+func (m *BotAuthDirectoryMutation) RemoveKeyIDs(ids ...int) {
+	if m.removedkeys == nil {
+		m.removedkeys = make(map[int]struct{})
+	}
+	for i := range ids {
+		delete(m.keys, ids[i])
+		m.removedkeys[ids[i]] = struct{}{}
+	}
+}
+
+// RemovedKeys returns the removed IDs of the "keys" edge to the BotAuthKey entity.
+func (m *BotAuthDirectoryMutation) RemovedKeysIDs() (ids []int) {
+	for id := range m.removedkeys {
+		ids = append(ids, id)
+	}
+	return
+}
+
+// KeysIDs returns the "keys" edge IDs in the mutation.
+func (m *BotAuthDirectoryMutation) KeysIDs() (ids []int) {
+	for id := range m.keys {
+		ids = append(ids, id)
+	}
+	return
+}
+
+// ResetKeys resets all changes to the "keys" edge.
+func (m *BotAuthDirectoryMutation) ResetKeys() {
+	m.keys = nil
+	m.clearedkeys = false
+	m.removedkeys = nil
+}
+
+// Where appends a list predicates to the BotAuthDirectoryMutation builder.
+func (m *BotAuthDirectoryMutation) Where(ps ...predicate.BotAuthDirectory) {
+	m.predicates = append(m.predicates, ps...)
+}
+
+// WhereP appends storage-level predicates to the BotAuthDirectoryMutation builder. Using this method,
+// users can use type-assertion to append predicates that do not depend on any generated package.
+func (m *BotAuthDirectoryMutation) WhereP(ps ...func(*sql.Selector)) {
+	p := make([]predicate.BotAuthDirectory, len(ps))
+	for i := range ps {
+		p[i] = ps[i]
+	}
+	m.Where(p...)
+}
+
+// Op returns the operation name.
+func (m *BotAuthDirectoryMutation) Op() Op {
+	return m.op
+}
+
+// SetOp allows setting the mutation operation.
+func (m *BotAuthDirectoryMutation) SetOp(op Op) {
+	m.op = op
+}
+
+// Type returns the node type of this mutation (BotAuthDirectory).
+func (m *BotAuthDirectoryMutation) Type() string {
+	return m.typ
+}
+
+// Fields returns all fields that were changed during this mutation. Note that in
+// order to get all numeric fields that were incremented/decremented, call
+// AddedFields().
+func (m *BotAuthDirectoryMutation) Fields() []string {
+	fields := make([]string, 0, 14)
+	if m.created_at != nil {
+		fields = append(fields, botauthdirectory.FieldCreatedAt)
+	}
+	if m.updated_at != nil {
+		fields = append(fields, botauthdirectory.FieldUpdatedAt)
+	}
+	if m.name != nil {
+		fields = append(fields, botauthdirectory.FieldName)
+	}
+	if m.url != nil {
+		fields = append(fields, botauthdirectory.FieldURL)
+	}
+	if m.labels != nil {
+		fields = append(fields, botauthdirectory.FieldLabels)
+	}
+	if m.description != nil {
+		fields = append(fields, botauthdirectory.FieldDescription)
+	}
+	if m.origin != nil {
+		fields = append(fields, botauthdirectory.FieldOrigin)
+	}
+	if m.require_signed_directory != nil {
+		fields = append(fields, botauthdirectory.FieldRequireSignedDirectory)
+	}
+	if m.expires_at != nil {
+		fields = append(fields, botauthdirectory.FieldExpiresAt)
+	}
+	if m.last_fetch_at != nil {
+		fields = append(fields, botauthdirectory.FieldLastFetchAt)
+	}
+	if m.last_success_at != nil {
+		fields = append(fields, botauthdirectory.FieldLastSuccessAt)
+	}
+	if m.last_error != nil {
+		fields = append(fields, botauthdirectory.FieldLastError)
+	}
+	if m.next_refresh_at != nil {
+		fields = append(fields, botauthdirectory.FieldNextRefreshAt)
+	}
+	if m.warnings != nil {
+		fields = append(fields, botauthdirectory.FieldWarnings)
+	}
+	return fields
+}
+
+// Field returns the value of a field with the given name. The second boolean
+// return value indicates that this field was not set, or was not defined in the
+// schema.
+func (m *BotAuthDirectoryMutation) Field(name string) (ent.Value, bool) {
+	switch name {
+	case botauthdirectory.FieldCreatedAt:
+		return m.CreatedAt()
+	case botauthdirectory.FieldUpdatedAt:
+		return m.UpdatedAt()
+	case botauthdirectory.FieldName:
+		return m.Name()
+	case botauthdirectory.FieldURL:
+		return m.URL()
+	case botauthdirectory.FieldLabels:
+		return m.Labels()
+	case botauthdirectory.FieldDescription:
+		return m.Description()
+	case botauthdirectory.FieldOrigin:
+		return m.Origin()
+	case botauthdirectory.FieldRequireSignedDirectory:
+		return m.RequireSignedDirectory()
+	case botauthdirectory.FieldExpiresAt:
+		return m.ExpiresAt()
+	case botauthdirectory.FieldLastFetchAt:
+		return m.LastFetchAt()
+	case botauthdirectory.FieldLastSuccessAt:
+		return m.LastSuccessAt()
+	case botauthdirectory.FieldLastError:
+		return m.LastError()
+	case botauthdirectory.FieldNextRefreshAt:
+		return m.NextRefreshAt()
+	case botauthdirectory.FieldWarnings:
+		return m.Warnings()
+	}
+	return nil, false
+}
+
+// OldField returns the old value of the field from the database. An error is
+// returned if the mutation operation is not UpdateOne, or the query to the
+// database failed.
+func (m *BotAuthDirectoryMutation) OldField(ctx context.Context, name string) (ent.Value, error) {
+	switch name {
+	case botauthdirectory.FieldCreatedAt:
+		return m.OldCreatedAt(ctx)
+	case botauthdirectory.FieldUpdatedAt:
+		return m.OldUpdatedAt(ctx)
+	case botauthdirectory.FieldName:
+		return m.OldName(ctx)
+	case botauthdirectory.FieldURL:
+		return m.OldURL(ctx)
+	case botauthdirectory.FieldLabels:
+		return m.OldLabels(ctx)
+	case botauthdirectory.FieldDescription:
+		return m.OldDescription(ctx)
+	case botauthdirectory.FieldOrigin:
+		return m.OldOrigin(ctx)
+	case botauthdirectory.FieldRequireSignedDirectory:
+		return m.OldRequireSignedDirectory(ctx)
+	case botauthdirectory.FieldExpiresAt:
+		return m.OldExpiresAt(ctx)
+	case botauthdirectory.FieldLastFetchAt:
+		return m.OldLastFetchAt(ctx)
+	case botauthdirectory.FieldLastSuccessAt:
+		return m.OldLastSuccessAt(ctx)
+	case botauthdirectory.FieldLastError:
+		return m.OldLastError(ctx)
+	case botauthdirectory.FieldNextRefreshAt:
+		return m.OldNextRefreshAt(ctx)
+	case botauthdirectory.FieldWarnings:
+		return m.OldWarnings(ctx)
+	}
+	return nil, fmt.Errorf("unknown BotAuthDirectory field %s", name)
+}
+
+// SetField sets the value of a field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *BotAuthDirectoryMutation) SetField(name string, value ent.Value) error {
+	switch name {
+	case botauthdirectory.FieldCreatedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCreatedAt(v)
+		return nil
+	case botauthdirectory.FieldUpdatedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetUpdatedAt(v)
+		return nil
+	case botauthdirectory.FieldName:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetName(v)
+		return nil
+	case botauthdirectory.FieldURL:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetURL(v)
+		return nil
+	case botauthdirectory.FieldLabels:
+		v, ok := value.([]string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetLabels(v)
+		return nil
+	case botauthdirectory.FieldDescription:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetDescription(v)
+		return nil
+	case botauthdirectory.FieldOrigin:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetOrigin(v)
+		return nil
+	case botauthdirectory.FieldRequireSignedDirectory:
+		v, ok := value.(bool)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetRequireSignedDirectory(v)
+		return nil
+	case botauthdirectory.FieldExpiresAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetExpiresAt(v)
+		return nil
+	case botauthdirectory.FieldLastFetchAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetLastFetchAt(v)
+		return nil
+	case botauthdirectory.FieldLastSuccessAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetLastSuccessAt(v)
+		return nil
+	case botauthdirectory.FieldLastError:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetLastError(v)
+		return nil
+	case botauthdirectory.FieldNextRefreshAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetNextRefreshAt(v)
+		return nil
+	case botauthdirectory.FieldWarnings:
+		v, ok := value.([]string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetWarnings(v)
+		return nil
+	}
+	return fmt.Errorf("unknown BotAuthDirectory field %s", name)
+}
+
+// AddedFields returns all numeric fields that were incremented/decremented during
+// this mutation.
+func (m *BotAuthDirectoryMutation) AddedFields() []string {
+	return nil
+}
+
+// AddedField returns the numeric value that was incremented/decremented on a field
+// with the given name. The second boolean return value indicates that this field
+// was not set, or was not defined in the schema.
+func (m *BotAuthDirectoryMutation) AddedField(name string) (ent.Value, bool) {
+	return nil, false
+}
+
+// AddField adds the value to the field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *BotAuthDirectoryMutation) AddField(name string, value ent.Value) error {
+	switch name {
+	}
+	return fmt.Errorf("unknown BotAuthDirectory numeric field %s", name)
+}
+
+// ClearedFields returns all nullable fields that were cleared during this
+// mutation.
+func (m *BotAuthDirectoryMutation) ClearedFields() []string {
+	var fields []string
+	if m.FieldCleared(botauthdirectory.FieldLabels) {
+		fields = append(fields, botauthdirectory.FieldLabels)
+	}
+	if m.FieldCleared(botauthdirectory.FieldDescription) {
+		fields = append(fields, botauthdirectory.FieldDescription)
+	}
+	if m.FieldCleared(botauthdirectory.FieldExpiresAt) {
+		fields = append(fields, botauthdirectory.FieldExpiresAt)
+	}
+	if m.FieldCleared(botauthdirectory.FieldLastFetchAt) {
+		fields = append(fields, botauthdirectory.FieldLastFetchAt)
+	}
+	if m.FieldCleared(botauthdirectory.FieldLastSuccessAt) {
+		fields = append(fields, botauthdirectory.FieldLastSuccessAt)
+	}
+	if m.FieldCleared(botauthdirectory.FieldLastError) {
+		fields = append(fields, botauthdirectory.FieldLastError)
+	}
+	if m.FieldCleared(botauthdirectory.FieldWarnings) {
+		fields = append(fields, botauthdirectory.FieldWarnings)
+	}
+	return fields
+}
+
+// FieldCleared returns a boolean indicating if a field with the given name was
+// cleared in this mutation.
+func (m *BotAuthDirectoryMutation) FieldCleared(name string) bool {
+	_, ok := m.clearedFields[name]
+	return ok
+}
+
+// ClearField clears the value of the field with the given name. It returns an
+// error if the field is not defined in the schema.
+func (m *BotAuthDirectoryMutation) ClearField(name string) error {
+	switch name {
+	case botauthdirectory.FieldLabels:
+		m.ClearLabels()
+		return nil
+	case botauthdirectory.FieldDescription:
+		m.ClearDescription()
+		return nil
+	case botauthdirectory.FieldExpiresAt:
+		m.ClearExpiresAt()
+		return nil
+	case botauthdirectory.FieldLastFetchAt:
+		m.ClearLastFetchAt()
+		return nil
+	case botauthdirectory.FieldLastSuccessAt:
+		m.ClearLastSuccessAt()
+		return nil
+	case botauthdirectory.FieldLastError:
+		m.ClearLastError()
+		return nil
+	case botauthdirectory.FieldWarnings:
+		m.ClearWarnings()
+		return nil
+	}
+	return fmt.Errorf("unknown BotAuthDirectory nullable field %s", name)
+}
+
+// ResetField resets all changes in the mutation for the field with the given name.
+// It returns an error if the field is not defined in the schema.
+func (m *BotAuthDirectoryMutation) ResetField(name string) error {
+	switch name {
+	case botauthdirectory.FieldCreatedAt:
+		m.ResetCreatedAt()
+		return nil
+	case botauthdirectory.FieldUpdatedAt:
+		m.ResetUpdatedAt()
+		return nil
+	case botauthdirectory.FieldName:
+		m.ResetName()
+		return nil
+	case botauthdirectory.FieldURL:
+		m.ResetURL()
+		return nil
+	case botauthdirectory.FieldLabels:
+		m.ResetLabels()
+		return nil
+	case botauthdirectory.FieldDescription:
+		m.ResetDescription()
+		return nil
+	case botauthdirectory.FieldOrigin:
+		m.ResetOrigin()
+		return nil
+	case botauthdirectory.FieldRequireSignedDirectory:
+		m.ResetRequireSignedDirectory()
+		return nil
+	case botauthdirectory.FieldExpiresAt:
+		m.ResetExpiresAt()
+		return nil
+	case botauthdirectory.FieldLastFetchAt:
+		m.ResetLastFetchAt()
+		return nil
+	case botauthdirectory.FieldLastSuccessAt:
+		m.ResetLastSuccessAt()
+		return nil
+	case botauthdirectory.FieldLastError:
+		m.ResetLastError()
+		return nil
+	case botauthdirectory.FieldNextRefreshAt:
+		m.ResetNextRefreshAt()
+		return nil
+	case botauthdirectory.FieldWarnings:
+		m.ResetWarnings()
+		return nil
+	}
+	return fmt.Errorf("unknown BotAuthDirectory field %s", name)
+}
+
+// AddedEdges returns all edge names that were set/added in this mutation.
+func (m *BotAuthDirectoryMutation) AddedEdges() []string {
+	edges := make([]string, 0, 1)
+	if m.keys != nil {
+		edges = append(edges, botauthdirectory.EdgeKeys)
+	}
+	return edges
+}
+
+// AddedIDs returns all IDs (to other nodes) that were added for the given edge
+// name in this mutation.
+func (m *BotAuthDirectoryMutation) AddedIDs(name string) []ent.Value {
+	switch name {
+	case botauthdirectory.EdgeKeys:
+		ids := make([]ent.Value, 0, len(m.keys))
+		for id := range m.keys {
+			ids = append(ids, id)
+		}
+		return ids
+	}
+	return nil
+}
+
+// RemovedEdges returns all edge names that were removed in this mutation.
+func (m *BotAuthDirectoryMutation) RemovedEdges() []string {
+	edges := make([]string, 0, 1)
+	if m.removedkeys != nil {
+		edges = append(edges, botauthdirectory.EdgeKeys)
+	}
+	return edges
+}
+
+// RemovedIDs returns all IDs (to other nodes) that were removed for the edge with
+// the given name in this mutation.
+func (m *BotAuthDirectoryMutation) RemovedIDs(name string) []ent.Value {
+	switch name {
+	case botauthdirectory.EdgeKeys:
+		ids := make([]ent.Value, 0, len(m.removedkeys))
+		for id := range m.removedkeys {
+			ids = append(ids, id)
+		}
+		return ids
+	}
+	return nil
+}
+
+// ClearedEdges returns all edge names that were cleared in this mutation.
+func (m *BotAuthDirectoryMutation) ClearedEdges() []string {
+	edges := make([]string, 0, 1)
+	if m.clearedkeys {
+		edges = append(edges, botauthdirectory.EdgeKeys)
+	}
+	return edges
+}
+
+// EdgeCleared returns a boolean which indicates if the edge with the given name
+// was cleared in this mutation.
+func (m *BotAuthDirectoryMutation) EdgeCleared(name string) bool {
+	switch name {
+	case botauthdirectory.EdgeKeys:
+		return m.clearedkeys
+	}
+	return false
+}
+
+// ClearEdge clears the value of the edge with the given name. It returns an error
+// if that edge is not defined in the schema.
+func (m *BotAuthDirectoryMutation) ClearEdge(name string) error {
+	switch name {
+	}
+	return fmt.Errorf("unknown BotAuthDirectory unique edge %s", name)
+}
+
+// ResetEdge resets all changes to the edge with the given name in this mutation.
+// It returns an error if the edge is not defined in the schema.
+func (m *BotAuthDirectoryMutation) ResetEdge(name string) error {
+	switch name {
+	case botauthdirectory.EdgeKeys:
+		m.ResetKeys()
+		return nil
+	}
+	return fmt.Errorf("unknown BotAuthDirectory edge %s", name)
+}
+
+// BotAuthKeyMutation represents an operation that mutates the BotAuthKey nodes in the graph.
+type BotAuthKeyMutation struct {
+	config
+	op               Op
+	typ              string
+	id               *int
+	thumbprint       *string
+	jwk              *string
+	nbf              *int64
+	addnbf           *int64
+	exp              *int64
+	addexp           *int64
+	directory_signed *bool
+	supported        *bool
+	clearedFields    map[string]struct{}
+	directory        *int
+	cleareddirectory bool
+	done             bool
+	oldValue         func(context.Context) (*BotAuthKey, error)
+	predicates       []predicate.BotAuthKey
+}
+
+var _ ent.Mutation = (*BotAuthKeyMutation)(nil)
+
+// botauthkeyOption allows management of the mutation configuration using functional options.
+type botauthkeyOption func(*BotAuthKeyMutation)
+
+// newBotAuthKeyMutation creates new mutation for the BotAuthKey entity.
+func newBotAuthKeyMutation(c config, op Op, opts ...botauthkeyOption) *BotAuthKeyMutation {
+	m := &BotAuthKeyMutation{
+		config:        c,
+		op:            op,
+		typ:           TypeBotAuthKey,
+		clearedFields: make(map[string]struct{}),
+	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
+}
+
+// withBotAuthKeyID sets the ID field of the mutation.
+func withBotAuthKeyID(id int) botauthkeyOption {
+	return func(m *BotAuthKeyMutation) {
+		var (
+			err   error
+			once  sync.Once
+			value *BotAuthKey
+		)
+		m.oldValue = func(ctx context.Context) (*BotAuthKey, error) {
+			once.Do(func() {
+				if m.done {
+					err = errors.New("querying old values post mutation is not allowed")
+				} else {
+					value, err = m.Client().BotAuthKey.Get(ctx, id)
+				}
+			})
+			return value, err
+		}
+		m.id = &id
+	}
+}
+
+// withBotAuthKey sets the old BotAuthKey of the mutation.
+func withBotAuthKey(node *BotAuthKey) botauthkeyOption {
+	return func(m *BotAuthKeyMutation) {
+		m.oldValue = func(context.Context) (*BotAuthKey, error) {
+			return node, nil
+		}
+		m.id = &node.ID
+	}
+}
+
+// Client returns a new `ent.Client` from the mutation. If the mutation was
+// executed in a transaction (ent.Tx), a transactional client is returned.
+func (m BotAuthKeyMutation) Client() *Client {
+	client := &Client{config: m.config}
+	client.init()
+	return client
+}
+
+// Tx returns an `ent.Tx` for mutations that were executed in transactions;
+// it returns an error otherwise.
+func (m BotAuthKeyMutation) Tx() (*Tx, error) {
+	if _, ok := m.driver.(*txDriver); !ok {
+		return nil, errors.New("ent: mutation is not running in a transaction")
+	}
+	tx := &Tx{config: m.config}
+	tx.init()
+	return tx, nil
+}
+
+// ID returns the ID value in the mutation. Note that the ID is only available
+// if it was provided to the builder or after it was returned from the database.
+func (m *BotAuthKeyMutation) ID() (id int, exists bool) {
+	if m.id == nil {
+		return
+	}
+	return *m.id, true
+}
+
+// IDs queries the database and returns the entity ids that match the mutation's predicate.
+// That means, if the mutation is applied within a transaction with an isolation level such
+// as sql.LevelSerializable, the returned ids match the ids of the rows that will be updated
+// or updated by the mutation.
+func (m *BotAuthKeyMutation) IDs(ctx context.Context) ([]int, error) {
+	switch {
+	case m.op.Is(OpUpdateOne | OpDeleteOne):
+		id, exists := m.ID()
+		if exists {
+			return []int{id}, nil
+		}
+		fallthrough
+	case m.op.Is(OpUpdate | OpDelete):
+		return m.Client().BotAuthKey.Query().Where(m.predicates...).IDs(ctx)
+	default:
+		return nil, fmt.Errorf("IDs is not allowed on %s operations", m.op)
+	}
+}
+
+// SetDirectoryID sets the "directory_id" field.
+func (m *BotAuthKeyMutation) SetDirectoryID(i int) {
+	m.directory = &i
+}
+
+// DirectoryID returns the value of the "directory_id" field in the mutation.
+func (m *BotAuthKeyMutation) DirectoryID() (r int, exists bool) {
+	v := m.directory
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldDirectoryID returns the old "directory_id" field's value of the BotAuthKey entity.
+// If the BotAuthKey object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *BotAuthKeyMutation) OldDirectoryID(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldDirectoryID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldDirectoryID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldDirectoryID: %w", err)
+	}
+	return oldValue.DirectoryID, nil
+}
+
+// ResetDirectoryID resets all changes to the "directory_id" field.
+func (m *BotAuthKeyMutation) ResetDirectoryID() {
+	m.directory = nil
+}
+
+// SetThumbprint sets the "thumbprint" field.
+func (m *BotAuthKeyMutation) SetThumbprint(s string) {
+	m.thumbprint = &s
+}
+
+// Thumbprint returns the value of the "thumbprint" field in the mutation.
+func (m *BotAuthKeyMutation) Thumbprint() (r string, exists bool) {
+	v := m.thumbprint
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldThumbprint returns the old "thumbprint" field's value of the BotAuthKey entity.
+// If the BotAuthKey object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *BotAuthKeyMutation) OldThumbprint(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldThumbprint is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldThumbprint requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldThumbprint: %w", err)
+	}
+	return oldValue.Thumbprint, nil
+}
+
+// ResetThumbprint resets all changes to the "thumbprint" field.
+func (m *BotAuthKeyMutation) ResetThumbprint() {
+	m.thumbprint = nil
+}
+
+// SetJwk sets the "jwk" field.
+func (m *BotAuthKeyMutation) SetJwk(s string) {
+	m.jwk = &s
+}
+
+// Jwk returns the value of the "jwk" field in the mutation.
+func (m *BotAuthKeyMutation) Jwk() (r string, exists bool) {
+	v := m.jwk
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldJwk returns the old "jwk" field's value of the BotAuthKey entity.
+// If the BotAuthKey object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *BotAuthKeyMutation) OldJwk(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldJwk is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldJwk requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldJwk: %w", err)
+	}
+	return oldValue.Jwk, nil
+}
+
+// ResetJwk resets all changes to the "jwk" field.
+func (m *BotAuthKeyMutation) ResetJwk() {
+	m.jwk = nil
+}
+
+// SetNbf sets the "nbf" field.
+func (m *BotAuthKeyMutation) SetNbf(i int64) {
+	m.nbf = &i
+	m.addnbf = nil
+}
+
+// Nbf returns the value of the "nbf" field in the mutation.
+func (m *BotAuthKeyMutation) Nbf() (r int64, exists bool) {
+	v := m.nbf
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldNbf returns the old "nbf" field's value of the BotAuthKey entity.
+// If the BotAuthKey object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *BotAuthKeyMutation) OldNbf(ctx context.Context) (v *int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldNbf is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldNbf requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldNbf: %w", err)
+	}
+	return oldValue.Nbf, nil
+}
+
+// AddNbf adds i to the "nbf" field.
+func (m *BotAuthKeyMutation) AddNbf(i int64) {
+	if m.addnbf != nil {
+		*m.addnbf += i
+	} else {
+		m.addnbf = &i
+	}
+}
+
+// AddedNbf returns the value that was added to the "nbf" field in this mutation.
+func (m *BotAuthKeyMutation) AddedNbf() (r int64, exists bool) {
+	v := m.addnbf
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearNbf clears the value of the "nbf" field.
+func (m *BotAuthKeyMutation) ClearNbf() {
+	m.nbf = nil
+	m.addnbf = nil
+	m.clearedFields[botauthkey.FieldNbf] = struct{}{}
+}
+
+// NbfCleared returns if the "nbf" field was cleared in this mutation.
+func (m *BotAuthKeyMutation) NbfCleared() bool {
+	_, ok := m.clearedFields[botauthkey.FieldNbf]
+	return ok
+}
+
+// ResetNbf resets all changes to the "nbf" field.
+func (m *BotAuthKeyMutation) ResetNbf() {
+	m.nbf = nil
+	m.addnbf = nil
+	delete(m.clearedFields, botauthkey.FieldNbf)
+}
+
+// SetExp sets the "exp" field.
+func (m *BotAuthKeyMutation) SetExp(i int64) {
+	m.exp = &i
+	m.addexp = nil
+}
+
+// Exp returns the value of the "exp" field in the mutation.
+func (m *BotAuthKeyMutation) Exp() (r int64, exists bool) {
+	v := m.exp
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldExp returns the old "exp" field's value of the BotAuthKey entity.
+// If the BotAuthKey object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *BotAuthKeyMutation) OldExp(ctx context.Context) (v *int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldExp is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldExp requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldExp: %w", err)
+	}
+	return oldValue.Exp, nil
+}
+
+// AddExp adds i to the "exp" field.
+func (m *BotAuthKeyMutation) AddExp(i int64) {
+	if m.addexp != nil {
+		*m.addexp += i
+	} else {
+		m.addexp = &i
+	}
+}
+
+// AddedExp returns the value that was added to the "exp" field in this mutation.
+func (m *BotAuthKeyMutation) AddedExp() (r int64, exists bool) {
+	v := m.addexp
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearExp clears the value of the "exp" field.
+func (m *BotAuthKeyMutation) ClearExp() {
+	m.exp = nil
+	m.addexp = nil
+	m.clearedFields[botauthkey.FieldExp] = struct{}{}
+}
+
+// ExpCleared returns if the "exp" field was cleared in this mutation.
+func (m *BotAuthKeyMutation) ExpCleared() bool {
+	_, ok := m.clearedFields[botauthkey.FieldExp]
+	return ok
+}
+
+// ResetExp resets all changes to the "exp" field.
+func (m *BotAuthKeyMutation) ResetExp() {
+	m.exp = nil
+	m.addexp = nil
+	delete(m.clearedFields, botauthkey.FieldExp)
+}
+
+// SetDirectorySigned sets the "directory_signed" field.
+func (m *BotAuthKeyMutation) SetDirectorySigned(b bool) {
+	m.directory_signed = &b
+}
+
+// DirectorySigned returns the value of the "directory_signed" field in the mutation.
+func (m *BotAuthKeyMutation) DirectorySigned() (r bool, exists bool) {
+	v := m.directory_signed
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldDirectorySigned returns the old "directory_signed" field's value of the BotAuthKey entity.
+// If the BotAuthKey object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *BotAuthKeyMutation) OldDirectorySigned(ctx context.Context) (v bool, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldDirectorySigned is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldDirectorySigned requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldDirectorySigned: %w", err)
+	}
+	return oldValue.DirectorySigned, nil
+}
+
+// ResetDirectorySigned resets all changes to the "directory_signed" field.
+func (m *BotAuthKeyMutation) ResetDirectorySigned() {
+	m.directory_signed = nil
+}
+
+// SetSupported sets the "supported" field.
+func (m *BotAuthKeyMutation) SetSupported(b bool) {
+	m.supported = &b
+}
+
+// Supported returns the value of the "supported" field in the mutation.
+func (m *BotAuthKeyMutation) Supported() (r bool, exists bool) {
+	v := m.supported
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldSupported returns the old "supported" field's value of the BotAuthKey entity.
+// If the BotAuthKey object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *BotAuthKeyMutation) OldSupported(ctx context.Context) (v bool, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldSupported is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldSupported requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldSupported: %w", err)
+	}
+	return oldValue.Supported, nil
+}
+
+// ResetSupported resets all changes to the "supported" field.
+func (m *BotAuthKeyMutation) ResetSupported() {
+	m.supported = nil
+}
+
+// ClearDirectory clears the "directory" edge to the BotAuthDirectory entity.
+func (m *BotAuthKeyMutation) ClearDirectory() {
+	m.cleareddirectory = true
+	m.clearedFields[botauthkey.FieldDirectoryID] = struct{}{}
+}
+
+// DirectoryCleared reports if the "directory" edge to the BotAuthDirectory entity was cleared.
+func (m *BotAuthKeyMutation) DirectoryCleared() bool {
+	return m.cleareddirectory
+}
+
+// DirectoryIDs returns the "directory" edge IDs in the mutation.
+// Note that IDs always returns len(IDs) <= 1 for unique edges, and you should use
+// DirectoryID instead. It exists only for internal usage by the builders.
+func (m *BotAuthKeyMutation) DirectoryIDs() (ids []int) {
+	if id := m.directory; id != nil {
+		ids = append(ids, *id)
+	}
+	return
+}
+
+// ResetDirectory resets all changes to the "directory" edge.
+func (m *BotAuthKeyMutation) ResetDirectory() {
+	m.directory = nil
+	m.cleareddirectory = false
+}
+
+// Where appends a list predicates to the BotAuthKeyMutation builder.
+func (m *BotAuthKeyMutation) Where(ps ...predicate.BotAuthKey) {
+	m.predicates = append(m.predicates, ps...)
+}
+
+// WhereP appends storage-level predicates to the BotAuthKeyMutation builder. Using this method,
+// users can use type-assertion to append predicates that do not depend on any generated package.
+func (m *BotAuthKeyMutation) WhereP(ps ...func(*sql.Selector)) {
+	p := make([]predicate.BotAuthKey, len(ps))
+	for i := range ps {
+		p[i] = ps[i]
+	}
+	m.Where(p...)
+}
+
+// Op returns the operation name.
+func (m *BotAuthKeyMutation) Op() Op {
+	return m.op
+}
+
+// SetOp allows setting the mutation operation.
+func (m *BotAuthKeyMutation) SetOp(op Op) {
+	m.op = op
+}
+
+// Type returns the node type of this mutation (BotAuthKey).
+func (m *BotAuthKeyMutation) Type() string {
+	return m.typ
+}
+
+// Fields returns all fields that were changed during this mutation. Note that in
+// order to get all numeric fields that were incremented/decremented, call
+// AddedFields().
+func (m *BotAuthKeyMutation) Fields() []string {
+	fields := make([]string, 0, 7)
+	if m.directory != nil {
+		fields = append(fields, botauthkey.FieldDirectoryID)
+	}
+	if m.thumbprint != nil {
+		fields = append(fields, botauthkey.FieldThumbprint)
+	}
+	if m.jwk != nil {
+		fields = append(fields, botauthkey.FieldJwk)
+	}
+	if m.nbf != nil {
+		fields = append(fields, botauthkey.FieldNbf)
+	}
+	if m.exp != nil {
+		fields = append(fields, botauthkey.FieldExp)
+	}
+	if m.directory_signed != nil {
+		fields = append(fields, botauthkey.FieldDirectorySigned)
+	}
+	if m.supported != nil {
+		fields = append(fields, botauthkey.FieldSupported)
+	}
+	return fields
+}
+
+// Field returns the value of a field with the given name. The second boolean
+// return value indicates that this field was not set, or was not defined in the
+// schema.
+func (m *BotAuthKeyMutation) Field(name string) (ent.Value, bool) {
+	switch name {
+	case botauthkey.FieldDirectoryID:
+		return m.DirectoryID()
+	case botauthkey.FieldThumbprint:
+		return m.Thumbprint()
+	case botauthkey.FieldJwk:
+		return m.Jwk()
+	case botauthkey.FieldNbf:
+		return m.Nbf()
+	case botauthkey.FieldExp:
+		return m.Exp()
+	case botauthkey.FieldDirectorySigned:
+		return m.DirectorySigned()
+	case botauthkey.FieldSupported:
+		return m.Supported()
+	}
+	return nil, false
+}
+
+// OldField returns the old value of the field from the database. An error is
+// returned if the mutation operation is not UpdateOne, or the query to the
+// database failed.
+func (m *BotAuthKeyMutation) OldField(ctx context.Context, name string) (ent.Value, error) {
+	switch name {
+	case botauthkey.FieldDirectoryID:
+		return m.OldDirectoryID(ctx)
+	case botauthkey.FieldThumbprint:
+		return m.OldThumbprint(ctx)
+	case botauthkey.FieldJwk:
+		return m.OldJwk(ctx)
+	case botauthkey.FieldNbf:
+		return m.OldNbf(ctx)
+	case botauthkey.FieldExp:
+		return m.OldExp(ctx)
+	case botauthkey.FieldDirectorySigned:
+		return m.OldDirectorySigned(ctx)
+	case botauthkey.FieldSupported:
+		return m.OldSupported(ctx)
+	}
+	return nil, fmt.Errorf("unknown BotAuthKey field %s", name)
+}
+
+// SetField sets the value of a field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *BotAuthKeyMutation) SetField(name string, value ent.Value) error {
+	switch name {
+	case botauthkey.FieldDirectoryID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetDirectoryID(v)
+		return nil
+	case botauthkey.FieldThumbprint:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetThumbprint(v)
+		return nil
+	case botauthkey.FieldJwk:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetJwk(v)
+		return nil
+	case botauthkey.FieldNbf:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetNbf(v)
+		return nil
+	case botauthkey.FieldExp:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetExp(v)
+		return nil
+	case botauthkey.FieldDirectorySigned:
+		v, ok := value.(bool)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetDirectorySigned(v)
+		return nil
+	case botauthkey.FieldSupported:
+		v, ok := value.(bool)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetSupported(v)
+		return nil
+	}
+	return fmt.Errorf("unknown BotAuthKey field %s", name)
+}
+
+// AddedFields returns all numeric fields that were incremented/decremented during
+// this mutation.
+func (m *BotAuthKeyMutation) AddedFields() []string {
+	var fields []string
+	if m.addnbf != nil {
+		fields = append(fields, botauthkey.FieldNbf)
+	}
+	if m.addexp != nil {
+		fields = append(fields, botauthkey.FieldExp)
+	}
+	return fields
+}
+
+// AddedField returns the numeric value that was incremented/decremented on a field
+// with the given name. The second boolean return value indicates that this field
+// was not set, or was not defined in the schema.
+func (m *BotAuthKeyMutation) AddedField(name string) (ent.Value, bool) {
+	switch name {
+	case botauthkey.FieldNbf:
+		return m.AddedNbf()
+	case botauthkey.FieldExp:
+		return m.AddedExp()
+	}
+	return nil, false
+}
+
+// AddField adds the value to the field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *BotAuthKeyMutation) AddField(name string, value ent.Value) error {
+	switch name {
+	case botauthkey.FieldNbf:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddNbf(v)
+		return nil
+	case botauthkey.FieldExp:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddExp(v)
+		return nil
+	}
+	return fmt.Errorf("unknown BotAuthKey numeric field %s", name)
+}
+
+// ClearedFields returns all nullable fields that were cleared during this
+// mutation.
+func (m *BotAuthKeyMutation) ClearedFields() []string {
+	var fields []string
+	if m.FieldCleared(botauthkey.FieldNbf) {
+		fields = append(fields, botauthkey.FieldNbf)
+	}
+	if m.FieldCleared(botauthkey.FieldExp) {
+		fields = append(fields, botauthkey.FieldExp)
+	}
+	return fields
+}
+
+// FieldCleared returns a boolean indicating if a field with the given name was
+// cleared in this mutation.
+func (m *BotAuthKeyMutation) FieldCleared(name string) bool {
+	_, ok := m.clearedFields[name]
+	return ok
+}
+
+// ClearField clears the value of the field with the given name. It returns an
+// error if the field is not defined in the schema.
+func (m *BotAuthKeyMutation) ClearField(name string) error {
+	switch name {
+	case botauthkey.FieldNbf:
+		m.ClearNbf()
+		return nil
+	case botauthkey.FieldExp:
+		m.ClearExp()
+		return nil
+	}
+	return fmt.Errorf("unknown BotAuthKey nullable field %s", name)
+}
+
+// ResetField resets all changes in the mutation for the field with the given name.
+// It returns an error if the field is not defined in the schema.
+func (m *BotAuthKeyMutation) ResetField(name string) error {
+	switch name {
+	case botauthkey.FieldDirectoryID:
+		m.ResetDirectoryID()
+		return nil
+	case botauthkey.FieldThumbprint:
+		m.ResetThumbprint()
+		return nil
+	case botauthkey.FieldJwk:
+		m.ResetJwk()
+		return nil
+	case botauthkey.FieldNbf:
+		m.ResetNbf()
+		return nil
+	case botauthkey.FieldExp:
+		m.ResetExp()
+		return nil
+	case botauthkey.FieldDirectorySigned:
+		m.ResetDirectorySigned()
+		return nil
+	case botauthkey.FieldSupported:
+		m.ResetSupported()
+		return nil
+	}
+	return fmt.Errorf("unknown BotAuthKey field %s", name)
+}
+
+// AddedEdges returns all edge names that were set/added in this mutation.
+func (m *BotAuthKeyMutation) AddedEdges() []string {
+	edges := make([]string, 0, 1)
+	if m.directory != nil {
+		edges = append(edges, botauthkey.EdgeDirectory)
+	}
+	return edges
+}
+
+// AddedIDs returns all IDs (to other nodes) that were added for the given edge
+// name in this mutation.
+func (m *BotAuthKeyMutation) AddedIDs(name string) []ent.Value {
+	switch name {
+	case botauthkey.EdgeDirectory:
+		if id := m.directory; id != nil {
+			return []ent.Value{*id}
+		}
+	}
+	return nil
+}
+
+// RemovedEdges returns all edge names that were removed in this mutation.
+func (m *BotAuthKeyMutation) RemovedEdges() []string {
+	edges := make([]string, 0, 1)
+	return edges
+}
+
+// RemovedIDs returns all IDs (to other nodes) that were removed for the edge with
+// the given name in this mutation.
+func (m *BotAuthKeyMutation) RemovedIDs(name string) []ent.Value {
+	return nil
+}
+
+// ClearedEdges returns all edge names that were cleared in this mutation.
+func (m *BotAuthKeyMutation) ClearedEdges() []string {
+	edges := make([]string, 0, 1)
+	if m.cleareddirectory {
+		edges = append(edges, botauthkey.EdgeDirectory)
+	}
+	return edges
+}
+
+// EdgeCleared returns a boolean which indicates if the edge with the given name
+// was cleared in this mutation.
+func (m *BotAuthKeyMutation) EdgeCleared(name string) bool {
+	switch name {
+	case botauthkey.EdgeDirectory:
+		return m.cleareddirectory
+	}
+	return false
+}
+
+// ClearEdge clears the value of the edge with the given name. It returns an error
+// if that edge is not defined in the schema.
+func (m *BotAuthKeyMutation) ClearEdge(name string) error {
+	switch name {
+	case botauthkey.EdgeDirectory:
+		m.ClearDirectory()
+		return nil
+	}
+	return fmt.Errorf("unknown BotAuthKey unique edge %s", name)
+}
+
+// ResetEdge resets all changes to the edge with the given name in this mutation.
+// It returns an error if the edge is not defined in the schema.
+func (m *BotAuthKeyMutation) ResetEdge(name string) error {
+	switch name {
+	case botauthkey.EdgeDirectory:
+		m.ResetDirectory()
+		return nil
+	}
+	return fmt.Errorf("unknown BotAuthKey edge %s", name)
 }
 
 // BouncerMutation represents an operation that mutates the Bouncer nodes in the graph.
