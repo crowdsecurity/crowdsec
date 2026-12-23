@@ -22,6 +22,8 @@ import (
 	"github.com/crowdsecurity/crowdsec/pkg/appsec"
 	"github.com/crowdsecurity/crowdsec/pkg/appsec/allowlists"
 	"github.com/crowdsecurity/crowdsec/pkg/appsec/challenge"
+	"github.com/crowdsecurity/crowdsec/pkg/appsec/webbotauth"
+	"github.com/crowdsecurity/crowdsec/pkg/appsec/webbotauth/store"
 	"github.com/crowdsecurity/crowdsec/pkg/cwhub"
 	"github.com/crowdsecurity/crowdsec/pkg/exprhelpers"
 	"github.com/crowdsecurity/crowdsec/pkg/metrics"
@@ -303,6 +305,7 @@ func (w *Source) Configure(ctx context.Context, yamlConfig []byte, logger *log.E
 	}
 
 	w.appsecAllowlistClient = allowlists.NewAppsecAllowlist(w.logger)
+	w.botAuthStore = store.New(w.logger.WithField("component", "botauth"))
 
 	if err := w.buildRunners(); err != nil {
 		return err
@@ -501,6 +504,7 @@ func (w *Source) buildRunners() error {
 			AppsecRuntime:          w.AppsecRuntime,
 			Labels:                 w.config.Labels,
 			appsecAllowlistsClient: w.appsecAllowlistClient,
+			botAuth:                webbotauth.NewVerifier(w.AppsecRuntime.WebBotAuth, w.botAuthStore),
 		}
 	}
 

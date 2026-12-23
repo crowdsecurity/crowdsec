@@ -96,6 +96,10 @@ type ParsedRequest struct {
 	// ProtocolErrors are the client's protocol violations. The runner drops the request unless
 	// pre_eval allowed every kind.
 	ProtocolErrors []ProtocolError `json:"protocol_errors,omitempty"`
+	// ReceivedBody is the body before decompression, which is what a content-digest covers. It
+	// shares Body's bytes when nothing was decompressed.
+	ReceivedBody    []byte `json:"-"`
+	ReceivedPartial bool   `json:"-"`
 }
 
 // ProtocolErrorKinds returns the kinds of r.ProtocolErrors as plain strings, so hook filters can
@@ -363,9 +367,9 @@ var forwardedHeaders = []string{
 // A timeout on Read is treated as end-of-body — whatever was received is returned without error.
 // When bodySettings.Decompress is set, a body with a supported Content-Encoding is decompressed,
 // and the size limit applies to the decompressed data as well.
-func readRequestBody(r *http.Request, bodySettings BodySettings, logger *log.Entry) (body []byte, truncated, exceeded bool, err error) {
+func readRequestBody(r *http.Request, bodySettings BodySettings, logger *log.Entry) (requestBody, error) {
 	if r.Body == nil {
-		return nil, false, false, nil
+		return requestBody{}, nil
 	}
 
 	maxSize := bodySettings.MaxSize
@@ -380,14 +384,14 @@ func readRequestBody(r *http.Request, bodySettings BodySettings, logger *log.Ent
 
 	// Always read from the actual stream — never trust Content-Length.
 	// Read up to maxSize+1 bytes so we can detect whether the body exceeds the limit.
-	body, err = io.ReadAll(io.LimitReader(r.Body, maxSize+1))
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxSize+1))
 	var netErr net.Error
 	hasTimedout := err != nil && errors.As(err, &netErr) && netErr.Timeout()
 	// ErrUnexpectedEOF can occur on POST requests without a body — accept what was read.
 	// A net.Error timeout means the read deadline fired; keep what we got and move on.
 	// Bouncers are semi-trusted; misbehaving ones would otherwise stall the WAF for seconds.
 	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !hasTimedout {
-		return nil, false, false, fmt.Errorf("unable to read body: %w", err)
+		return requestBody{}, fmt.Errorf("unable to read body: %w", err)
 	}
 
 	if int64(len(body)) > maxSize {
@@ -396,14 +400,31 @@ func readRequestBody(r *http.Request, bodySettings BodySettings, logger *log.Ent
 		_, _ = io.Copy(io.Discard, r.Body)
 	}
 
-	body, truncated, exceeded = applyBodySizeLimit(body, maxSize, action, logger)
+	var rb requestBody
 
-	if bodySettings.Decompress && len(body) > 0 {
-		body, truncated, exceeded = decompressBody(body, r.Header.Values("Content-Encoding"), truncated, maxSize, action, logger)
+	rb.body, rb.truncated, rb.exceeded = applyBodySizeLimit(body, maxSize, action, logger)
+	// Only a Content-Digest needs them, and a decompressed body would otherwise keep them alive.
+	if r.Header.Get("Content-Digest") != "" {
+		rb.received = rb.body
 	}
 
-	r.Body = io.NopCloser(bytes.NewBuffer(body))
-	return body, truncated, exceeded, nil
+	// Past maxSize or timed out: not the whole body, whatever the oversize action.
+	rb.receivedPartial = int64(len(body)) > maxSize || hasTimedout
+
+	if bodySettings.Decompress && len(rb.body) > 0 {
+		rb.body, rb.truncated, rb.exceeded = decompressBody(rb.body, r.Header.Values("Content-Encoding"), rb.truncated, maxSize, action, logger)
+	}
+
+	r.Body = io.NopCloser(bytes.NewBuffer(rb.body))
+	return rb, nil
+}
+
+type requestBody struct {
+	body            []byte
+	truncated       bool
+	exceeded        bool
+	received        []byte
+	receivedPartial bool
 }
 
 // applyBodySizeLimit applies the oversize action to a body read with a maxSize+1 bound.
@@ -561,7 +582,7 @@ func normalizeRemoteAddr(remoteAddr string) string {
 // Generate a ParsedRequest from a http.Request. ParsedRequest can be consumed by the App security Engine.
 // bodySettings controls the maximum body size and what to do when the limit is exceeded.
 func NewParsedRequestFromRequest(r *http.Request, logger *log.Entry, bodySettings BodySettings) (ParsedRequest, error) {
-	body, bodyTruncated, bodySizeExceeded, err := readRequestBody(r, bodySettings, logger)
+	rb, err := readRequestBody(r, bodySettings, logger)
 	if err != nil {
 		return ParsedRequest{}, err
 	}
@@ -623,7 +644,7 @@ func NewParsedRequestFromRequest(r *http.Request, logger *log.Entry, bodySetting
 	}
 
 	originalHTTPRequest := r.Clone(r.Context())
-	originalHTTPRequest.Body = io.NopCloser(bytes.NewBuffer(body))
+	originalHTTPRequest.Body = io.NopCloser(bytes.NewBuffer(rb.body))
 	originalHTTPRequest.RemoteAddr = clientIP
 	originalHTTPRequest.RequestURI = clientURI
 	originalHTTPRequest.Method = clientMethod
@@ -655,9 +676,11 @@ func NewParsedRequestFromRequest(r *http.Request, logger *log.Entry, bodySetting
 		Headers:              r.Header,
 		URL:                  parsedURL,
 		Proto:                r.Proto,
-		Body:                 body,
-		BodyTruncated:        bodyTruncated,
-		BodySizeExceeded:     bodySizeExceeded,
+		Body:                 rb.body,
+		BodyTruncated:        rb.truncated,
+		BodySizeExceeded:     rb.exceeded,
+		ReceivedBody:         rb.received,
+		ReceivedPartial:      rb.receivedPartial,
 		ProtocolErrors:       protocolErrors,
 		Args:                 exprhelpers.ParseQuery(parsedURL.RawQuery),
 		TransferEncoding:     r.TransferEncoding,

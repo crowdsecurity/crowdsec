@@ -11,6 +11,7 @@ import (
 
 	"github.com/crowdsecurity/crowdsec/pkg/appsec"
 	"github.com/crowdsecurity/crowdsec/pkg/appsec/allowlists"
+	"github.com/crowdsecurity/crowdsec/pkg/appsec/webbotauth/store"
 	"github.com/crowdsecurity/crowdsec/pkg/csconfig"
 	"github.com/crowdsecurity/crowdsec/pkg/cwhub"
 	"github.com/crowdsecurity/crowdsec/pkg/metrics"
@@ -31,6 +32,7 @@ type Source struct {
 	AppsecRunners         []AppsecRunner // one for each go-routine
 	OutOfBandRunners      []AppsecRunner
 	appsecAllowlistClient *allowlists.AppsecAllowlist
+	botAuthStore          *store.Store
 	lapiCACertPool        *x509.CertPool
 	authGroup             singleflight.Group
 	httpClient            *http.Client

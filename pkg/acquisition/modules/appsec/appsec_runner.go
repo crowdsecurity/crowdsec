@@ -20,6 +20,7 @@ import (
 
 	"github.com/crowdsecurity/crowdsec/pkg/appsec"
 	"github.com/crowdsecurity/crowdsec/pkg/appsec/allowlists"
+	"github.com/crowdsecurity/crowdsec/pkg/appsec/webbotauth"
 	"github.com/crowdsecurity/crowdsec/pkg/metrics"
 	"github.com/crowdsecurity/crowdsec/pkg/pipeline"
 )
@@ -34,6 +35,7 @@ type AppsecRunner struct {
 	Labels                 map[string]string
 	logger                 *log.Entry
 	appsecAllowlistsClient *allowlists.AppsecAllowlist
+	botAuth                *webbotauth.Verifier
 	outOfBandChan          chan *outOfBandJob
 	droppedSinceWarn       int
 	lastDropWarn           time.Time
@@ -486,6 +488,36 @@ func (r *AppsecRunner) hasOutOfBandWork() bool {
 		len(r.AppsecRuntime.OutOfBandHooks.PostEval) > 0
 }
 
+func (r *AppsecRunner) verifyWebBotAuth(state *appsec.AppsecRequestState, request *appsec.ParsedRequest, logger *log.Entry) {
+	if r.botAuth == nil {
+		return
+	}
+
+	res := r.botAuth.Verify(&webbotauth.RequestView{
+		Method:        request.Method,
+		Authority:     request.Host,
+		RequestTarget: request.URI,
+		Header:        request.Headers,
+		Body:          request.ReceivedBody,
+		BodyComplete:  !request.ReceivedPartial,
+	}, time.Now())
+
+	state.WebBotAuth = res
+
+	if res.Status == webbotauth.StatusNone {
+		return
+	}
+
+	metrics.AppsecWebBotAuth.With(prometheus.Labels{"appsec_engine": request.AppsecEngine, "status": res.Status, "reason": res.Reason}).Inc()
+
+	for _, name := range res.Names {
+		metrics.AppsecWebBotAuthBot.With(prometheus.Labels{"appsec_engine": request.AppsecEngine, "name": name}).Inc()
+	}
+
+	// Debug only: the client chooses Signature-Agent.
+	logger.Debugf("web bot auth: %s %s (names %v, signature-agent %q)", res.Status, res.Reason, res.Names, request.Headers.Get("Signature-Agent"))
+}
+
 // handleRequest runs the in-band phase and answers the bouncer. It returns the
 // out-of-band work left for this request, or nil if there is none.
 func (r *AppsecRunner) handleRequest(ctx context.Context, request *appsec.ParsedRequest) *outOfBandJob {
@@ -507,6 +539,9 @@ func (r *AppsecRunner) handleRequest(ctx context.Context, request *appsec.Parsed
 			return nil
 		}
 	}
+
+	// Before any hook reads web_bot_auth.
+	r.verifyWebBotAuth(&state, request, logger)
 
 	request.IsInBand = true
 	request.IsOutBand = false
