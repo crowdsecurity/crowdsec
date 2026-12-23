@@ -199,8 +199,7 @@ func (k *Key) parseTimestamps(m map[string]json.RawMessage) ([]string, error) {
 			return nil, fmt.Errorf("%s is not an integer: %s", ts.name, v)
 		}
 
-		switch {
-		case n > maxPlausibleUnixSeconds:
+		if n > maxPlausibleUnixSeconds {
 			ms := n
 			// Rounded so the key is never valid for longer than published: nbf up, exp down.
 			n = ms / 1000
@@ -213,15 +212,9 @@ func (k *Key) parseTimestamps(m map[string]json.RawMessage) ([]string, error) {
 			}
 
 			warnings = append(warnings, fmt.Sprintf("%s=%d read as milliseconds", ts.name, ms))
-		case n < 0:
-			warnings = append(warnings, fmt.Sprintf("%s=%d is before 1970", ts.name, n))
 		}
 
 		*ts.dst = &n
-	}
-
-	if k.NotBefore != nil && k.Expires != nil && *k.NotBefore > *k.Expires {
-		warnings = append(warnings, "nbf is after exp")
 	}
 
 	return warnings, nil

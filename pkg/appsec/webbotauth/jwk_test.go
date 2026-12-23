@@ -192,8 +192,6 @@ func TestParseJWKTimestampsAndAlias(t *testing.T) {
 		{name: "nbf in milliseconds", extra: map[string]any{"nbf": 1745280000000}, wantNbf: ptr(1745280000), wantWarning: "nbf=1745280000000 read as milliseconds"},
 		{name: "nbf in milliseconds rounds up", extra: map[string]any{"nbf": 1745280000001}, wantNbf: ptr(1745280001), wantWarning: "read as milliseconds"},
 		{name: "exp in milliseconds rounds down", extra: map[string]any{"exp": 1776816000999}, wantExp: ptr(1776816000), wantWarning: "read as milliseconds"},
-		{name: "negative", extra: map[string]any{"exp": -1}, wantExp: ptr(-1), wantWarning: "exp=-1"},
-		{name: "nbf after exp", extra: map[string]any{"nbf": 1776816000, "exp": 1745280000}, wantNbf: ptr(1776816000), wantExp: ptr(1745280000), wantWarning: "nbf is after exp"},
 		{name: "kid label", extra: map[string]any{"kid": "key-1"}, wantWarning: `kid "key-1" is not the JWK thumbprint`, wantAlias: true},
 	}
 
