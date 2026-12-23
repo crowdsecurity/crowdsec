@@ -1,5 +1,5 @@
 # wbalab plays a Web Bot Auth bot: it serves a key directory over HTTPS, under a
-# throwaway CA.
+# throwaway CA, and signs requests.
 
 # Exports WBALAB, LAB, DIR_URL and SSL_CERT_DIR for the whole file.
 wbalab_start() {
