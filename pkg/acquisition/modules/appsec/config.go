@@ -312,6 +312,7 @@ func (w *Source) Configure(ctx context.Context, yamlConfig []byte, logger *log.E
 
 	// We don´t use the wrapper provided by coraza because we want to fully control what happens when a rule match to send the information in crowdsec
 	w.mux.HandleFunc(w.config.Path, w.appsecHandler)
+	w.mux.HandleFunc(strings.TrimRight(w.config.Path, "/")+csaPath, w.csaHandler)
 
 	caCertPath := ""
 
@@ -445,6 +446,11 @@ func (w *Source) appsecHandler(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	w.evaluate(rw, parsedRequest)
+}
+
+// evaluate runs the request through the WAF and sends the verdict to the bouncer.
+func (w *Source) evaluate(rw http.ResponseWriter, parsedRequest appsec.ParsedRequest) {
 	parsedRequest.AppsecEngine = w.config.Name
 
 	logger := w.logger.WithFields(log.Fields{
@@ -466,6 +472,10 @@ func (w *Source) appsecHandler(rw http.ResponseWriter, r *http.Request) {
 		metrics.AppsecBlockCounter.With(prometheus.Labels{"source": parsedRequest.RemoteAddrNormalized, "appsec_engine": parsedRequest.AppsecEngine}).Inc()
 	}
 
+	w.writeVerdict(rw, response, logger)
+}
+
+func (w *Source) writeVerdict(rw http.ResponseWriter, response appsec.AppsecTempResponse, logger *log.Entry) {
 	statusCode, appsecResponse := w.AppsecRuntime.GenerateResponse(response, logger)
 	logger.Debugf("Response: %+v", appsecResponse)
 

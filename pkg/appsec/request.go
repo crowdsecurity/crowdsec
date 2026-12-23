@@ -102,6 +102,11 @@ type ParsedRequest struct {
 	WireHeaders []csa.Header `json:"wire_headers,omitempty"`
 	// ClientPort is 0 when the bouncer didn't send it.
 	ClientPort uint16 `json:"client_port,omitempty"`
+	// HeadersIncomplete means the client sent headers that the bouncer could not forward: the WAF
+	// did not see them.
+	HeadersIncomplete bool `json:"headers_incomplete,omitempty"`
+	// HeadersRebuilt means the order and case of WireHeaders are the bouncer's, not the client's.
+	HeadersRebuilt bool `json:"headers_rebuilt,omitempty"`
 }
 
 // ProtocolErrorKinds returns the kinds of r.ProtocolErrors as plain strings, so hook filters can
@@ -374,7 +379,7 @@ func readRequestBody(r *http.Request, bodySettings BodySettings, logger *log.Ent
 		return nil, false, false, nil
 	}
 
-	maxSize := bodySettings.maxSize()
+	maxSize := bodySettings.EffectiveMaxSize()
 
 	// Always read from the actual stream — never trust Content-Length.
 	// Read up to maxSize+1 bytes so we can detect whether the body exceeds the limit.
@@ -403,7 +408,7 @@ func readRequestBody(r *http.Request, bodySettings BodySettings, logger *log.Ent
 // applyBodySettings applies the size limit, then decompression, to a received body. oversized tells
 // if the client's body is over the limit: body may already have been cut to it.
 func applyBodySettings(body []byte, oversized bool, contentEncoding []string, bodySettings BodySettings, logger *log.Entry) (kept []byte, truncated, exceeded bool) {
-	maxSize := bodySettings.maxSize()
+	maxSize := bodySettings.EffectiveMaxSize()
 
 	action := bodySettings.Action
 	if action == "" {
@@ -578,6 +583,16 @@ func normalizeRemoteAddr(remoteAddr string) string {
 	return ip.String()
 }
 
+// BouncerAddr returns the address of the peer in "host:port" form, and its normalized IP.
+func BouncerAddr(remoteAddr string) (string, string) {
+	// Unix socket peers have no address: "@" on Linux, "" on FreeBSD.
+	if remoteAddr == "@" || remoteAddr == "" {
+		remoteAddr = "127.0.0.1:65535"
+	}
+
+	return remoteAddr, normalizeRemoteAddr(remoteAddr)
+}
+
 // parseRequestTarget always returns a URL, so hooks and events have something to work with even
 // when the target is invalid.
 func parseRequestTarget(target string) (*url.URL, []ProtocolError) {
@@ -665,13 +680,10 @@ func NewParsedRequestFromRequest(r *http.Request, logger *log.Entry, bodySetting
 		r.Header.Del("User-Agent")
 	}
 
-	// Unix socket peers have no address: "@" on Linux, "" on FreeBSD.
-	if r.RemoteAddr == "@" || r.RemoteAddr == "" {
-		r.RemoteAddr = "127.0.0.1:65535"
-	}
+	bouncerAddr, bouncerIP := BouncerAddr(r.RemoteAddr)
 
 	return ParsedRequest{
-		RemoteAddr:           r.RemoteAddr,
+		RemoteAddr:           bouncerAddr,
 		UUID:                 transactionID,
 		ClientHost:           clientHost,
 		ClientIP:             clientIP,
@@ -688,7 +700,7 @@ func NewParsedRequestFromRequest(r *http.Request, logger *log.Entry, bodySetting
 		Args:                 exprhelpers.ParseQuery(parsedURL.RawQuery),
 		TransferEncoding:     r.TransferEncoding,
 		ResponseChannel:      make(chan AppsecTempResponse),
-		RemoteAddrNormalized: normalizeRemoteAddr(r.RemoteAddr),
+		RemoteAddrNormalized: bouncerIP,
 		HTTPRequest:          originalHTTPRequest,
 	}, nil
 }

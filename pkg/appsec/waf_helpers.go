@@ -145,6 +145,8 @@ func GetPreEvalEnv(ctx context.Context, w *AppsecRuntimeConfig, state *AppsecReq
 		},
 		"DisableBodyInspection":  func() error { return w.DisableBodyInspection(state) },
 		"ProtocolErrors":         request.ProtocolErrorKinds(),
+		"HeadersIncomplete":      request.HeadersIncomplete,
+		"HeadersRebuilt":         request.HeadersRebuilt,
 		"AllowProtocolError":     func(kind string) error { return w.AllowProtocolError(state, ProtocolErrorKind(kind)) },
 		"ExemptFromChallenge":    func(reason string) error { return w.ExemptFromChallenge(state, request, reason) },
 		requestCtxVar:            withRequestBinding(withScoreBinding(ctx, w, state), w, state, request),

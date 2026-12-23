@@ -434,7 +434,8 @@ type BodySettings struct {
 	Decompress bool `yaml:"decompress_body"`
 }
 
-func (s BodySettings) maxSize() int64 {
+// EffectiveMaxSize is MaxSize, or the default when it is not set.
+func (s BodySettings) EffectiveMaxSize() int64 {
 	if s.MaxSize <= 0 {
 		return DefaultMaxBodySize
 	}
