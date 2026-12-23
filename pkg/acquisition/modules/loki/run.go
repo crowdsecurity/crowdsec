@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/prometheus/client_golang/prometheus"
 	tomb "gopkg.in/tomb.v2"
@@ -58,7 +59,10 @@ func (l *Source) OneShotAcquisition(ctx context.Context, out chan pipeline.Event
 
 func (l *Source) readOneEntry(entry lokiclient.Entry, labels map[string]string, out chan pipeline.Event) {
 	ll := pipeline.Line{}
-	ll.Raw = entry.Line
+	// Loki entries can keep the trailing newline of the original log line (e.g. Grafana Alloy's
+	// loki.source.kubernetes); other line-based datasources strip it, and parsers anchored with `$`
+	// fail if it is left in.
+	ll.Raw = trimLineTerminator(entry.Line)
 	ll.Time = entry.Timestamp
 	ll.Src = l.Config.URL
 	ll.Labels = labels
@@ -115,4 +119,13 @@ func (l *Source) StreamingAcquisition(ctx context.Context, out chan pipeline.Eve
 	})
 
 	return nil
+}
+
+// trimLineTerminator removes a single trailing "\n" or "\r\n".
+func trimLineTerminator(msg string) string {
+	if trimmed, ok := strings.CutSuffix(msg, "\r\n"); ok {
+		return trimmed
+	}
+
+	return strings.TrimSuffix(msg, "\n")
 }
