@@ -140,6 +140,17 @@ teardown() {
     rune -0 jq -e '[.installed,.local]==[true,true]' <(output)
 }
 
+@test "a local item can provide its own description" {
+    rune -0 mkdir -p "$CONFIG_DIR/collections"
+    cat >"$CONFIG_DIR"/collections/foobar.yaml <<-EOT
+        name: hi-its-me
+        description: A local collection
+	EOT
+    rune -0 cscli collections list -o json
+    rune -0 jq -r '.[][] | select(.name == "hi-its-me") | .description' <(output)
+    assert_output "A local collection"
+}
+
 @test "a local item cannot be downloaded by cscli" {
     rune -0 mkdir -p "$CONFIG_DIR/collections"
     rune -0 touch "$CONFIG_DIR/collections/foobar.yaml"
