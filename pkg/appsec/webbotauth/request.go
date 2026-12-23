@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"strconv"
+	"net/url"
 	"strings"
 
 	"github.com/dunglas/httpsfv"
@@ -115,12 +115,19 @@ func queryParamValue(query string, params *httpsfv.Params, enc queryEncoder) (st
 		}
 
 		n, val, _ := strings.Cut(pair, "=")
-		if enc(formDecode(n)) != want {
+
+		name, err := url.QueryUnescape(n)
+		if err != nil || enc(name) != want {
 			continue
 		}
 
+		v, err := url.QueryUnescape(val)
+		if err != nil {
+			return "", fmt.Errorf("%w: query parameter %q is not percent-encoded correctly", errComponent, want)
+		}
+
 		count++
-		found = enc(formDecode(val))
+		found = enc(v)
 	}
 
 	switch count {
@@ -133,58 +140,17 @@ func queryParamValue(query string, params *httpsfv.Params, enc queryEncoder) (st
 	}
 }
 
-// formDecode is WHATWG application/x-www-form-urlencoded parsing of one name or value:
-// '+' is a space, and a malformed escape is kept as is.
-func formDecode(s string) string {
-	s = strings.ReplaceAll(s, "+", " ")
-
-	var b strings.Builder
-
-	for i := 0; i < len(s); i++ {
-		if s[i] == '%' && i+2 < len(s) {
-			if v, err := strconv.ParseUint(s[i+1:i+3], 16, 8); err == nil {
-				b.WriteByte(byte(v))
-				i += 2
-
-				continue
-			}
-		}
-
-		b.WriteByte(s[i])
-	}
-
-	return b.String()
-}
-
 type queryEncoder func(string) string
 
 // RFC 9421 §2.2.8 names WHATWG "percent-encode after encoding" but no character set.
 // formEncode uses the form-urlencoded set, with spaces as %20 as the RFC's examples show;
 // uriComponentEncode is what Cloudflare's signer does (encodeURIComponent, plus !'()*).
 // They differ only on "~" and "*".
-func formEncode(s string) string { return percentEncode(s, "*-._") }
+func formEncode(s string) string { return formSet.Replace(uriComponentEncode(s)) }
 
-func uriComponentEncode(s string) string { return percentEncode(s, "-._~") }
+var formSet = strings.NewReplacer("~", "%7E", "%2A", "*")
 
-func percentEncode(s, keep string) string {
-	const hex = "0123456789ABCDEF"
-
-	var b strings.Builder
-
-	for i := range len(s) {
-		c := s[i]
-		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.IndexByte(keep, c) >= 0 {
-			b.WriteByte(c)
-			continue
-		}
-
-		b.WriteByte('%')
-		b.WriteByte(hex[c>>4])
-		b.WriteByte(hex[c&0x0f])
-	}
-
-	return b.String()
-}
+func uriComponentEncode(s string) string { return strings.ReplaceAll(url.QueryEscape(s), "+", "%20") }
 
 // SignatureBase is exported for tests in other packages that sign requests.
 func SignatureBase(r *RequestView, input string) ([]byte, error) {

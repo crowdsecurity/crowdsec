@@ -56,6 +56,7 @@ func TestComponentValues(t *testing.T) {
 		{name: "query-param re-encoded", r: req("/?var=this%20is+a%20big%0Avalue"), item: `"@query-param";name="var"`, want: "this%20is%20a%20big%0Avalue"},
 		{name: "query-param absent", r: req("/?a=1"), item: `"@query-param";name="b"`, wantErr: errComponent},
 		{name: "query-param repeated", r: req("/?a=1&a=2"), item: `"@query-param";name="a"`, wantErr: errComponent},
+		{name: "query-param malformed escape", r: req("/?a=%zz"), item: `"@query-param";name="a"`, wantErr: errComponent},
 		{name: "status is response-only", r: req("/"), item: `"@status"`, wantErr: errComponent},
 		{name: "req on a request", r: req("/"), item: `"@method";req`, wantErr: errComponent},
 	}
