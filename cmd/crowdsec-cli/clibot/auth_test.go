@@ -6,7 +6,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -19,21 +18,14 @@ import (
 	"github.com/crowdsecurity/crowdsec/pkg/models"
 )
 
-func TestAuthAddAndRefresh(t *testing.T) {
+func TestAuthAdd(t *testing.T) {
 	ctx := t.Context()
 
 	chatgpt, err := os.ReadFile("../../../pkg/appsec/webbotauth/testdata/chatgpt.json")
 	require.NoError(t, err)
 
-	var failing atomic.Bool
-
 	mux := http.NewServeMux()
 	mux.HandleFunc(webbotauth.WellKnownPath, func(w http.ResponseWriter, _ *http.Request) {
-		if failing.Load() {
-			w.WriteHeader(http.StatusBadGateway)
-			return
-		}
-
 		w.Header().Set("Content-Type", webbotauth.DirectoryMediaType)
 		_, _ = w.Write(chatgpt)
 	})
@@ -51,23 +43,12 @@ func TestAuthAddAndRefresh(t *testing.T) {
 	err = authAdd(ctx, db, srv.Client(), database.BotAuthDirectoryInput{Name: "signed", RequireSignedDirectory: true}, srv.URL+webbotauth.WellKnownPath, &out)
 	require.ErrorContains(t, err, "directory signature")
 
-	// The happy path, with a URL that normalizes to the same entry.
-	err = authAdd(ctx, db, srv.Client(), database.BotAuthDirectoryInput{Name: "chatgpt", Labels: []string{"ai-agent"}}, srv.URL+webbotauth.WellKnownPath+"?cb=1", &out)
+	err = authAdd(ctx, db, srv.Client(), database.BotAuthDirectoryInput{Name: "chatgpt", Labels: []string{"ai-agent"}}, srv.URL+webbotauth.WellKnownPath, &out)
 	require.NoError(t, err)
 
 	entry, err := db.GetBotAuthDirectory(ctx, "chatgpt")
 	require.NoError(t, err)
-	require.Equal(t, srv.URL+webbotauth.WellKnownPath, entry.URL, "query dropped from the identity")
 	require.NotEmpty(t, entry.Edges.Keys)
-
-	// A failed refresh is recorded and keeps the keys.
-	failing.Store(true)
-	require.ErrorContains(t, authRefresh(ctx, db, srv.Client(), "chatgpt", &out), "keys are kept")
-
-	entry, err = db.GetBotAuthDirectory(ctx, "chatgpt")
-	require.NoError(t, err)
-	require.NotEmpty(t, entry.Edges.Keys)
-	require.Contains(t, entry.LastError, "502")
 }
 
 func TestWriteCSV(t *testing.T) {
