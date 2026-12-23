@@ -434,6 +434,14 @@ type BodySettings struct {
 	Decompress bool `yaml:"decompress_body"`
 }
 
+func (s BodySettings) maxSize() int64 {
+	if s.MaxSize <= 0 {
+		return DefaultMaxBodySize
+	}
+
+	return s.MaxSize
+}
+
 // AppsecPhaseConfig holds configuration scoped to a specific phase (inband or outofband).
 // Hooks defined here are automatically dispatched only during the corresponding phase.
 // on_challenge and on_challenge_submit are in-band only; setting them under
