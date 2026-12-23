@@ -121,7 +121,7 @@ func authAdd(ctx context.Context, db *database.Client, client *http.Client, in d
 	in.URL = dirURL
 	now := time.Now()
 
-	dir, err := webbotauth.Fetch(ctx, client, dirURL, "", now)
+	dir, err := webbotauth.Fetch(ctx, client, dirURL, now)
 	if err != nil {
 		return err
 	}
@@ -189,8 +189,7 @@ func authRefresh(ctx context.Context, db *database.Client, client *http.Client, 
 
 	now := time.Now()
 
-	// No ETag: an explicit refresh always gets the full directory.
-	dir, fetchErr := webbotauth.Fetch(ctx, client, entry.URL, "", now)
+	dir, fetchErr := webbotauth.Fetch(ctx, client, entry.URL, now)
 
 	if err := db.SaveFetchResult(ctx, entry.ID, dir, fetchErr, now); err != nil {
 		return err
