@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"entgo.io/ent/dialect/sql"
 	log "github.com/sirupsen/logrus"
 
 	"github.com/crowdsecurity/go-cs-lib/cstime"
@@ -66,10 +67,27 @@ func handleTimeFilters(param, value string, predicates *[]predicate.Alert) error
 	return nil
 }
 
+// alertsWithDecision matches the alerts that have a decision matching all the predicates.
+// Unlike HasDecisionsWith(), which checks the decisions of each alert, it collects all the
+// matching decisions first: only use it when an index finds them and they are few.
+func alertsWithDecision(predicates ...predicate.Decision) predicate.Alert {
+	return func(s *sql.Selector) {
+		decisions := sql.Table(decision.Table)
+		alertIDs := sql.Dialect(s.Dialect()).Select(decisions.C(decision.FieldAlertDecisions)).From(decisions)
+
+		for _, p := range predicates {
+			p(alertIDs)
+		}
+
+		s.Where(sql.In(s.C(alert.FieldID), alertIDs))
+	}
+}
+
 func handleAlertIPv4Predicates(rng csnet.Range, contains bool, predicates *[]predicate.Alert) {
 	if contains { // decision contains {start_ip,end_ip}
-		*predicates = append(*predicates, alert.HasDecisionsWith(
-			decision.StartIPLTE(rng.Start.Addr),
+		// An index can't narrow both start_ip <= x and end_ip >= x, so list the possible starts.
+		*predicates = append(*predicates, alertsWithDecision(
+			decision.StartIPIn(types.NetworkStarts(rng.Size(), rng.Start.Addr)...),
 			decision.EndIPGTE(rng.End.Addr),
 			decision.IPSizeEQ(int64(rng.Size())),
 		))
@@ -84,9 +102,11 @@ func handleAlertIPv4Predicates(rng csnet.Range, contains bool, predicates *[]pre
 
 func handleAlertIPv6Predicates(rng csnet.Range, contains bool, predicates *[]predicate.Alert) {
 	if contains { // decision contains {start_ip,end_ip}
-		*predicates = append(*predicates, alert.HasDecisionsWith(
+		*predicates = append(*predicates, alertsWithDecision(
 			// matching addr size
 			decision.IPSizeEQ(int64(rng.Size())),
+			// redundant with the conditions below, but it can use the index
+			decision.StartIPIn(types.NetworkStarts(rng.Size(), rng.Start.Addr)...),
 			decision.Or(
 				// decision.start_ip < query.start_ip
 				decision.StartIPLT(rng.Start.Addr),
