@@ -17,6 +17,26 @@ import (
 	"github.com/crowdsecurity/crowdsec/pkg/models"
 )
 
+const maxContentEncodings = 3
+
+func decompressHandle(c *gin.Context) {
+	n := 0
+
+	for enc := range strings.SplitSeq(c.GetHeader("Content-Encoding"), ",") {
+		if strings.TrimSpace(enc) == "" {
+			continue
+		}
+
+		n++
+		if n > maxContentEncodings {
+			c.AbortWithStatus(http.StatusUnsupportedMediaType)
+			return
+		}
+	}
+
+	gzip.DefaultDecompressHandle(c)
+}
+
 type Controller struct {
 	DBClient                      *database.Client
 	Router                        *gin.Engine
@@ -103,7 +123,7 @@ func (c *Controller) NewV1() error {
 	c.Router.Use(v1.PrometheusMiddleware)
 	// We don't want to compress the response body as it would likely break some existing bouncers
 	// But we do want to automatically uncompress incoming requests
-	c.Router.Use(gzip.Gzip(gzip.NoCompression, gzip.WithDecompressOnly(), gzip.WithDecompressFn(gzip.DefaultDecompressHandle)))
+	c.Router.Use(gzip.Gzip(gzip.NoCompression, gzip.WithDecompressOnly(), gzip.WithDecompressFn(decompressHandle)))
 	c.Router.HandleMethodNotAllowed = true
 	c.Router.UnescapePathValues = true
 	c.Router.UseRawPath = true
