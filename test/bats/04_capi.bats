@@ -77,8 +77,7 @@ setup() {
     
     # papi_url is always set (auto-defaulted), so papi status reaches CAPI and is refused by plan
     rune -1 cscli papi status
-    assert_stderr --partial "unable to get PAPI permissions"
-    assert_stderr --partial "Forbidden for plan"
+    assert_stderr --partial "cscli papi status: Forbidden for plan"
 
     rune -0 cscli scenarios install crowdsecurity/ssh-bf
     rune -0 cscli capi status
