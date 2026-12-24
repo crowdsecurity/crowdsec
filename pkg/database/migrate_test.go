@@ -3,9 +3,12 @@ package database
 import (
 	"database/sql"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
+	atlas "ariga.io/atlas/sql/schema"
+	entschema "entgo.io/ent/dialect/sql/schema"
 	"github.com/stretchr/testify/require"
 
 	"github.com/crowdsecurity/crowdsec/pkg/csconfig"
@@ -82,4 +85,41 @@ func TestDecisionIndexMigration(t *testing.T) {
 			}
 		})
 	}
+}
+
+// On MySQL, Diff() hides the indexes that support a foreign key. Do the same on SQLite.
+func TestDropLegacyIndexHiddenByDiff(t *testing.T) {
+	ctx := t.Context()
+	config := &csconfig.DatabaseCfg{Type: "sqlite", DbPath: filepath.Join(t.TempDir(), "test.db")}
+	c, err := NewClient(ctx, config, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, c.Close()) })
+
+	typ, _, err := config.ConnectionDialect()
+	require.NoError(t, err)
+	dsn, err := config.ConnectionString()
+	require.NoError(t, err)
+	db, err := sql.Open(typ, dsn)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+
+	_, err = db.ExecContext(ctx, "CREATE INDEX decision_alert_decisions ON decisions (alert_decisions)")
+	require.NoError(t, err)
+
+	hide := entschema.WithDiffHook(func(next entschema.Differ) entschema.Differ {
+		return entschema.DiffFunc(func(current, desired *atlas.Schema) ([]atlas.Change, error) {
+			table, ok := current.Table("decisions")
+			require.True(t, ok)
+			table.Indexes = slices.DeleteFunc(slices.Clone(table.Indexes), func(i *atlas.Index) bool {
+				return i.Name == "decision_alert_decisions"
+			})
+			return next.Diff(current, desired)
+		})
+	})
+	require.NoError(t, c.Ent.Schema.Create(ctx, dropLegacyIndex("decisions", "decision_alert_decisions"), hide))
+
+	var count int
+	err = db.QueryRowContext(ctx, "SELECT COUNT(*) FROM sqlite_master WHERE name = 'decision_alert_decisions'").Scan(&count)
+	require.NoError(t, err)
+	require.Zero(t, count)
 }
