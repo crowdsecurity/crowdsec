@@ -13,11 +13,14 @@ import (
 
 func TestDecisionIndexMigration(t *testing.T) {
 	tests := []struct {
-		name    string
-		columns string
+		name               string
+		columns            string
+		replacement        string
+		replacementColumns string
 	}{
-		{"decision_value", "value"},
-		{"decision_value_type_scope_until", "value, type, scope, until"},
+		{"decision_value", "value", "decision_value_type_scope_until_simulated", "value,type,scope,until,simulated"},
+		{"decision_value_type_scope_until", "value, type, scope, until", "decision_value_type_scope_until_simulated", "value,type,scope,until,simulated"},
+		{"decision_alert_decisions", "alert_decisions", "decision_alert_decisions_origin", "alert_decisions,origin"},
 	}
 
 	for _, tc := range tests {
@@ -47,7 +50,7 @@ func TestDecisionIndexMigration(t *testing.T) {
 			t.Cleanup(func() { require.NoError(t, db.Close()) })
 
 			for _, query := range []string{
-				"DROP INDEX decision_value_type_scope_until_simulated",
+				"DROP INDEX " + tc.replacement,
 				"CREATE INDEX " + tc.name + " ON decisions (" + tc.columns + ")",
 				"CREATE INDEX operator_decision_scenario ON decisions (scenario)",
 			} {
@@ -66,16 +69,16 @@ func TestDecisionIndexMigration(t *testing.T) {
 				require.NoError(t, c.Close())
 
 				var count int
-				err = db.QueryRowContext(ctx, "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name IN ('decision_value', 'decision_value_type_scope_until')").Scan(&count)
+				err = db.QueryRowContext(ctx, "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = ?", tc.name).Scan(&count)
 				require.NoError(t, err)
 				require.Zero(t, count)
-				err = db.QueryRowContext(ctx, "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name IN ('decision_value_type_scope_until_simulated', 'operator_decision_scenario')").Scan(&count)
+				err = db.QueryRowContext(ctx, "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name IN (?, 'operator_decision_scenario')", tc.replacement).Scan(&count)
 				require.NoError(t, err)
 				require.Equal(t, 2, count)
 				var columns string
-				err = db.QueryRowContext(ctx, "SELECT group_concat(name, ',') FROM (SELECT name FROM pragma_index_info('decision_value_type_scope_until_simulated') ORDER BY seqno)").Scan(&columns)
+				err = db.QueryRowContext(ctx, "SELECT group_concat(name, ',') FROM (SELECT name FROM pragma_index_info(?) ORDER BY seqno)", tc.replacement).Scan(&columns)
 				require.NoError(t, err)
-				require.Equal(t, "value,type,scope,until,simulated", columns)
+				require.Equal(t, tc.replacementColumns, columns)
 			}
 		})
 	}

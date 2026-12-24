@@ -246,9 +246,9 @@ var (
 				Columns: []*schema.Column{DecisionsColumns[3]},
 			},
 			{
-				Name:    "decision_alert_decisions",
+				Name:    "decision_alert_decisions_origin",
 				Unique:  false,
-				Columns: []*schema.Column{DecisionsColumns[16]},
+				Columns: []*schema.Column{DecisionsColumns[16], DecisionsColumns[13]},
 			},
 		},
 	}
