@@ -1,9 +1,32 @@
 package database
 
 import (
+	"context"
+
 	atlas "ariga.io/atlas/sql/schema"
 	entschema "entgo.io/ent/dialect/sql/schema"
+	log "github.com/sirupsen/logrus"
+
+	"github.com/crowdsecurity/crowdsec/pkg/database/ent/migrate"
 )
+
+const schemaCreateAttempts = 3
+
+// createSchema retries because LAPIs sharing a database can plan the same changes
+// when they start together. The losers fail, then plan again from the updated schema.
+func createSchema(ctx context.Context, schema *migrate.Schema, logger log.FieldLogger, opts ...entschema.MigrateOption) error {
+	var err error
+
+	for attempt := 1; attempt <= schemaCreateAttempts; attempt++ {
+		if err = schema.Create(ctx, opts...); err == nil || ctx.Err() != nil {
+			return err
+		}
+
+		logger.Warnf("schema migration failed (attempt %d/%d): %s", attempt, schemaCreateAttempts, err)
+	}
+
+	return err
+}
 
 // dropLegacyIndex drops an index that is no longer part of the ent schema.
 //

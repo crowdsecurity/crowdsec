@@ -2,6 +2,7 @@ package database
 
 import (
 	"database/sql"
+	"errors"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -122,4 +123,42 @@ func TestDropLegacyIndexHiddenByDiff(t *testing.T) {
 	err = db.QueryRowContext(ctx, "SELECT COUNT(*) FROM sqlite_master WHERE name = 'decision_alert_decisions'").Scan(&count)
 	require.NoError(t, err)
 	require.Zero(t, count)
+}
+
+func TestCreateSchemaRetry(t *testing.T) {
+	errConflict := errors.New("index does not exist")
+
+	tests := []struct {
+		name     string
+		failures int
+		wantErr  error
+	}{
+		{"another LAPI migrated first", 1, nil},
+		{"permanent failure", schemaCreateAttempts, errConflict},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			config := &csconfig.DatabaseCfg{Type: "sqlite", DbPath: filepath.Join(t.TempDir(), "test.db")}
+			c, err := NewClient(ctx, config, nil)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, c.Close()) })
+
+			calls := 0
+			conflict := entschema.WithDiffHook(func(next entschema.Differ) entschema.Differ {
+				return entschema.DiffFunc(func(current, desired *atlas.Schema) ([]atlas.Change, error) {
+					calls++
+					if calls <= tc.failures {
+						return nil, errConflict
+					}
+					return next.Diff(current, desired)
+				})
+			})
+
+			err = createSchema(ctx, c.Ent.Schema, c.Log, conflict)
+			require.ErrorIs(t, err, tc.wantErr)
+			require.Equal(t, min(tc.failures+1, schemaCreateAttempts), calls)
+		})
+	}
 }

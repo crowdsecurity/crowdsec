@@ -113,7 +113,7 @@ func NewClient(ctx context.Context, config *csconfig.DatabaseCfg, logger *log.En
 		client = client.Debug()
 	}
 
-	if err = client.Schema.Create(ctx,
+	if err = createSchema(ctx, client.Schema, logger,
 		dropLegacyIndex("decisions", "decision_value"),
 		dropLegacyIndex("decisions", "decision_value_type_scope_until"),
 		dropLegacyIndex("decisions", "decision_alert_decisions"),
