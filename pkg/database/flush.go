@@ -12,6 +12,7 @@ import (
 	"github.com/crowdsecurity/go-cs-lib/cstime"
 
 	"github.com/crowdsecurity/crowdsec/pkg/csconfig"
+	"github.com/crowdsecurity/crowdsec/pkg/database/ent"
 	"github.com/crowdsecurity/crowdsec/pkg/database/ent/alert"
 	"github.com/crowdsecurity/crowdsec/pkg/database/ent/allowlistitem"
 	"github.com/crowdsecurity/crowdsec/pkg/database/ent/bouncer"
@@ -171,7 +172,8 @@ func (c *Client) flushMetrics(ctx context.Context, maxAge time.Duration) {
 func (c *Client) FlushOrphans(ctx context.Context) {
 	/* While it has only been linked to some very corner-case bug : https://github.com/crowdsecurity/crowdsec/issues/778 */
 	/* We want to take care of orphaned events for which the parent alert/decision has been deleted */
-	eventsCount, err := c.Ent.Event.Delete().Where(event.Not(event.HasOwner())).Exec(ctx)
+	// IsNil() rather than Not(HasOwner()): SQLite can't use the index for NOT (x IS NOT NULL)
+	eventsCount, err := c.Ent.Event.Delete().Where(event.AlertEventsIsNil()).Exec(ctx)
 	if err != nil {
 		c.Log.Warningf("error while deleting orphan events: %s", err)
 		return
@@ -182,7 +184,7 @@ func (c *Client) FlushOrphans(ctx context.Context) {
 	}
 
 	eventsCount, err = c.Ent.Decision.Delete().Where(
-		decision.Not(decision.HasOwner())).Where(decision.UntilLTE(time.Now().UTC())).Exec(ctx)
+		decision.AlertDecisionsIsNil()).Where(decision.UntilLTE(time.Now().UTC())).Exec(ctx)
 	if err != nil {
 		c.Log.Warningf("error while deleting orphan decisions: %s", err)
 		return
@@ -211,7 +213,7 @@ func (c *Client) flushOrphanMetas(ctx context.Context) (int, error) {
 	deleted := 0
 
 	for deleted < orphanMetaMaxPerRun {
-		ids, err := c.Ent.Meta.Query().Where(meta.Not(meta.HasOwner())).Limit(orphanMetaBatchSize).IDs(ctx)
+		ids, err := c.Ent.Meta.Query().Where(meta.AlertMetasIsNil()).Limit(orphanMetaBatchSize).IDs(ctx)
 		if err != nil {
 			return deleted, err
 		}
@@ -409,21 +411,16 @@ func (c *Client) FlushAlerts(ctx context.Context, maxAge time.Duration, maxItems
 		// This gives us the oldest alert that we want to keep
 		// We then delete all the alerts with an id lower than this one
 		// We can do this because the id is auto-increment, and the database won't reuse the same id twice
-		lastAlert, err := c.QueryAlertWithFilter(ctx, map[string][]string{
-			"sort":  {"DESC"},
-			"limit": {"1"},
-			// we do not care about fetching the edges, we just want the id
-			"with_decisions": {"false"},
-		})
-		c.Log.Debugf("FlushAlerts (last alert): %+v", lastAlert)
+		lastID, err := c.Ent.Alert.Query().Order(ent.Desc(alert.FieldID)).Limit(1).IDs(ctx)
+		c.Log.Debugf("FlushAlerts (last alert): %v", lastID)
 
 		if err != nil {
 			c.Log.Errorf("FlushAlerts: could not get last alert: %s", err)
 			return fmt.Errorf("could not get last alert: %w", err)
 		}
 
-		if len(lastAlert) != 0 {
-			maxid := lastAlert[0].ID - maxItems
+		if len(lastID) != 0 {
+			maxid := lastID[0] - maxItems
 
 			c.Log.Debugf("FlushAlerts (max id): %d", maxid)
 
