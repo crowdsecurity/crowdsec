@@ -79,7 +79,11 @@ func (CounterType) BuildProcessors(_ *BucketFactory) []Processor {
 type ConditionalType struct{}
 
 func (ConditionalType) Validate(f *BucketFactory) error {
-	if f.Spec.Capacity != -1 {
+	if f.Spec.Capacity == 0 || f.Spec.Capacity < -1 {
+		return fmt.Errorf("invalid capacity '%d': set capacity to -1 or a positive integer", f.Spec.Capacity)
+	}
+
+	if f.Spec.Capacity > 0 {
 		f.logger.Warnf("Using a value different than -1 as capacity for conditional bucket, this may lead to unexpected overflows")
 	}
 
