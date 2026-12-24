@@ -163,6 +163,32 @@ func TestFlushAlerts_MaxItemsKeepsActiveDecisions(t *testing.T) {
 	require.Equal(t, 1, decCount, "active decision must not be cascade-deleted")
 }
 
+// The threshold comes from the highest id, even when the clock went backwards
+// and another alert has a later created_at.
+func TestFlushAlerts_MaxItemsUsesHighestID(t *testing.T) {
+	ctx := t.Context()
+	c := getDBClient(t, ctx)
+
+	now := time.Now().UTC()
+	ids := make([]int, 5)
+
+	for i := range ids {
+		a, err := c.Ent.Alert.Create().
+			SetScenario("test/flush").
+			SetCreatedAt(now.Add(-time.Duration(i) * time.Hour)).
+			Save(ctx)
+		require.NoError(t, err)
+
+		ids[i] = a.ID
+	}
+
+	require.NoError(t, c.FlushAlerts(ctx, 0, 2))
+
+	remaining, err := c.Ent.Alert.Query().IDs(ctx)
+	require.NoError(t, err)
+	require.ElementsMatch(t, ids[2:], remaining)
+}
+
 func countMetas(t *testing.T, ctx context.Context, c *Client) (total int, orphans int) {
 	t.Helper()
 
