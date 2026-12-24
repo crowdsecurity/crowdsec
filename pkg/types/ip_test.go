@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -253,8 +252,8 @@ func TestNetworkStarts(t *testing.T) {
 				want = append(want, start)
 			}
 
-			assert.Subset(t, starts, want)
-			assert.Subset(t, want, starts)
+			require.Subset(t, starts, want)
+			require.Subset(t, want, starts)
 		})
 	}
 }

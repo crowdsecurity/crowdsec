@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/crowdsecurity/crowdsec/pkg/csnet"
@@ -90,6 +89,6 @@ func TestQueryDecisionContainingIP(t *testing.T) {
 			got = append(got, d.Value)
 		}
 
-		assert.ElementsMatch(t, want, got, value)
+		require.ElementsMatch(t, want, got, value)
 	}
 }
