@@ -4,6 +4,8 @@ import (
 	"testing"
 	"time"
 
+	log "github.com/sirupsen/logrus"
+	logtest "github.com/sirupsen/logrus/hooks/test"
 	"github.com/stretchr/testify/require"
 )
 
@@ -15,6 +17,7 @@ func TestBucketTypes_Validate(t *testing.T) {
 		typ     BucketType
 		f       BucketFactory
 		wantErr string
+		warnMsg string
 	}{
 		// --- Leaky ---
 		{
@@ -115,6 +118,33 @@ func TestBucketTypes_Validate(t *testing.T) {
 				Spec:      BucketSpec{Capacity: -1, ConditionalOverflow: "evt.Meta.foo == 'bar'", LeakSpeed: "1s"},
 				leakspeed: time.Second,
 			},
+		},
+		{
+			name: "conditional/positive capacity",
+			typ:  ConditionalType{},
+			f: BucketFactory{
+				Spec:      BucketSpec{Capacity: 1, ConditionalOverflow: "x", LeakSpeed: "1s"},
+				leakspeed: time.Second,
+			},
+			warnMsg: "unexpected overflows",
+		},
+		{
+			name: "conditional/zero capacity",
+			typ:  ConditionalType{},
+			f: BucketFactory{
+				Spec:      BucketSpec{Capacity: 0, ConditionalOverflow: "x", LeakSpeed: "1s"},
+				leakspeed: time.Second,
+			},
+			wantErr: "invalid capacity '0': set capacity to -1 or a positive integer",
+		},
+		{
+			name: "conditional/capacity below -1",
+			typ:  ConditionalType{},
+			f: BucketFactory{
+				Spec:      BucketSpec{Capacity: -2, ConditionalOverflow: "x", LeakSpeed: "1s"},
+				leakspeed: time.Second,
+			},
+			wantErr: "invalid capacity '-2': set capacity to -1 or a positive integer",
 		},
 		{
 			name: "conditional/missing condition",
@@ -220,9 +250,18 @@ func TestBucketTypes_Validate(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
+			logger, hook := logtest.NewNullLogger()
+			tc.f.logger = log.NewEntry(logger)
+
 			err := tc.typ.Validate(&tc.f)
 			if tc.wantErr == "" {
 				require.NoError(t, err)
+				if tc.warnMsg != "" {
+					entry := hook.LastEntry()
+					require.NotNil(t, entry)
+					require.Equal(t, log.WarnLevel, entry.Level)
+					require.Contains(t, entry.Message, tc.warnMsg)
+				}
 				return
 			}
 
