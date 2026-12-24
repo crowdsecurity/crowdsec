@@ -14,19 +14,21 @@ import (
 func dropLegacyIndex(table, index string) entschema.MigrateOption {
 	return entschema.WithDiffHook(func(next entschema.Differ) entschema.Differ {
 		return entschema.DiffFunc(func(current, desired *atlas.Schema) ([]atlas.Change, error) {
+			t, ok := current.Table(table)
+			if !ok {
+				return next.Diff(current, desired)
+			}
+
+			// Look the index up before calling Diff(): on MySQL, it removes the
+			// indexes that support a foreign key from the current schema.
+			idx, ok := t.Index(index)
+			if !ok {
+				return next.Diff(current, desired)
+			}
+
 			changes, err := next.Diff(current, desired)
 			if err != nil {
 				return nil, err
-			}
-
-			t, ok := current.Table(table)
-			if !ok {
-				return changes, nil
-			}
-
-			idx, ok := t.Index(index)
-			if !ok {
-				return changes, nil
 			}
 
 			drop := &atlas.DropIndex{I: idx}
