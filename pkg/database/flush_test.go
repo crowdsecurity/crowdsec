@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/crowdsecurity/crowdsec/pkg/database/ent"
+	"github.com/crowdsecurity/crowdsec/pkg/database/ent/decision"
 	"github.com/crowdsecurity/crowdsec/pkg/database/ent/meta"
 	"github.com/crowdsecurity/crowdsec/pkg/metrics"
 	"github.com/crowdsecurity/crowdsec/pkg/models"
@@ -228,6 +229,42 @@ func TestCreateAlert_DroppedAlertLeavesNoMetas(t *testing.T) {
 	total, orphans := countMetas(t, ctx, c)
 	require.Equal(t, 1, total)
 	require.Zero(t, orphans)
+}
+
+func TestFlushOrphans_DeletesOrphanEventsAndDecisions(t *testing.T) {
+	ctx := t.Context()
+	c := getDBClient(t, ctx)
+
+	now := time.Now().UTC()
+
+	owner, err := c.Ent.Alert.Create().SetScenario("test/flush").Save(ctx)
+	require.NoError(t, err)
+
+	newEvent := func() *ent.EventCreate {
+		return c.Ent.Event.Create().SetTime(now).SetSerialized("[]")
+	}
+	newDecision := func(value string, until time.Time) *ent.DecisionCreate {
+		return c.Ent.Decision.Create().SetUntil(until).SetScenario("test/flush").
+			SetType("ban").SetScope("Ip").SetValue(value).SetOrigin("test")
+	}
+
+	linkedEvent, err := newEvent().SetOwner(owner).Save(ctx)
+	require.NoError(t, err)
+	require.NoError(t, newEvent().Exec(ctx))
+
+	require.NoError(t, newDecision("linked-expired", now.Add(-time.Hour)).SetOwner(owner).Exec(ctx))
+	require.NoError(t, newDecision("orphan-expired", now.Add(-time.Hour)).Exec(ctx))
+	require.NoError(t, newDecision("orphan-active", now.Add(time.Hour)).Exec(ctx))
+
+	c.FlushOrphans(ctx)
+
+	events, err := c.Ent.Event.Query().IDs(ctx)
+	require.NoError(t, err)
+	require.Equal(t, []int{linkedEvent.ID}, events)
+
+	values, err := c.Ent.Decision.Query().Select(decision.FieldValue).Strings(ctx)
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{"linked-expired", "orphan-active"}, values)
 }
 
 // Metas orphaned by an older version are reaped, linked ones are not.

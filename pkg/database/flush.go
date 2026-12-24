@@ -172,7 +172,8 @@ func (c *Client) flushMetrics(ctx context.Context, maxAge time.Duration) {
 func (c *Client) FlushOrphans(ctx context.Context) {
 	/* While it has only been linked to some very corner-case bug : https://github.com/crowdsecurity/crowdsec/issues/778 */
 	/* We want to take care of orphaned events for which the parent alert/decision has been deleted */
-	eventsCount, err := c.Ent.Event.Delete().Where(event.Not(event.HasOwner())).Exec(ctx)
+	// IsNil() rather than Not(HasOwner()): SQLite can't use the index for NOT (x IS NOT NULL)
+	eventsCount, err := c.Ent.Event.Delete().Where(event.AlertEventsIsNil()).Exec(ctx)
 	if err != nil {
 		c.Log.Warningf("error while deleting orphan events: %s", err)
 		return
@@ -183,7 +184,7 @@ func (c *Client) FlushOrphans(ctx context.Context) {
 	}
 
 	eventsCount, err = c.Ent.Decision.Delete().Where(
-		decision.Not(decision.HasOwner())).Where(decision.UntilLTE(time.Now().UTC())).Exec(ctx)
+		decision.AlertDecisionsIsNil()).Where(decision.UntilLTE(time.Now().UTC())).Exec(ctx)
 	if err != nil {
 		c.Log.Warningf("error while deleting orphan decisions: %s", err)
 		return
@@ -212,7 +213,7 @@ func (c *Client) flushOrphanMetas(ctx context.Context) (int, error) {
 	deleted := 0
 
 	for deleted < orphanMetaMaxPerRun {
-		ids, err := c.Ent.Meta.Query().Where(meta.Not(meta.HasOwner())).Limit(orphanMetaBatchSize).IDs(ctx)
+		ids, err := c.Ent.Meta.Query().Where(meta.AlertMetasIsNil()).Limit(orphanMetaBatchSize).IDs(ctx)
 		if err != nil {
 			return deleted, err
 		}
