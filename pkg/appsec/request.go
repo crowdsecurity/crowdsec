@@ -50,14 +50,18 @@ const (
 	// a malformed or cut-off part, so rules would not see the parts after it. Detected like
 	// too_many_args.
 	ProtocolErrorInvalidMultipart ProtocolErrorKind = "invalid_multipart"
+	// ProtocolErrorDuplicateContentType: the request has several Content-Type headers, even identical
+	// ones. Coraza picks the body parser from the first, a backend may use another.
+	ProtocolErrorDuplicateContentType ProtocolErrorKind = "duplicate_content_type"
 )
 
 // protocolErrorKinds lists every kind, keyed by the constant name pre_eval hooks use for it.
 var protocolErrorKinds = map[string]ProtocolErrorKind{
-	"ProtocolErrorMalformedURI":     ProtocolErrorMalformedURI,
-	"ProtocolErrorTooManyArgs":      ProtocolErrorTooManyArgs,
-	"ProtocolErrorJSONTooComplex":   ProtocolErrorJSONTooComplex,
-	"ProtocolErrorInvalidMultipart": ProtocolErrorInvalidMultipart,
+	"ProtocolErrorMalformedURI":         ProtocolErrorMalformedURI,
+	"ProtocolErrorTooManyArgs":          ProtocolErrorTooManyArgs,
+	"ProtocolErrorJSONTooComplex":       ProtocolErrorJSONTooComplex,
+	"ProtocolErrorInvalidMultipart":     ProtocolErrorInvalidMultipart,
+	"ProtocolErrorDuplicateContentType": ProtocolErrorDuplicateContentType,
 }
 
 func (k ProtocolErrorKind) valid() bool {
@@ -628,6 +632,13 @@ func NewParsedRequestFromRequest(r *http.Request, logger *log.Entry, bodySetting
 		protocolErrors = append(protocolErrors, ProtocolError{
 			Kind:   ProtocolErrorMalformedURI,
 			Detail: fmt.Sprintf("unexpected scheme %q", parsedURL.Scheme),
+		})
+	}
+
+	if contentTypes := r.Header.Values("Content-Type"); len(contentTypes) > 1 {
+		protocolErrors = append(protocolErrors, ProtocolError{
+			Kind:   ProtocolErrorDuplicateContentType,
+			Detail: fmt.Sprintf("%d Content-Type headers: %q", len(contentTypes), contentTypes),
 		})
 	}
 
