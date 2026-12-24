@@ -79,6 +79,13 @@ type PapiPermCheckError struct {
 	Error string `json:"error"`
 }
 
+// PAPIPlanError carries the server's explanation for a plan restriction.
+type PAPIPlanError string
+
+func (e PAPIPlanError) Error() string {
+	return string(e) + " (402)"
+}
+
 type PapiPermCheckSuccess struct {
 	Status     string   `json:"status"`
 	Plan       string   `json:"plan"`
@@ -182,6 +189,10 @@ func (p *Papi) GetPermissions(ctx context.Context) (PapiPermCheckSuccess, error)
 		err = json.NewDecoder(resp.Body).Decode(&errResp)
 		if err != nil {
 			return PapiPermCheckSuccess{}, fmt.Errorf("failed to decode response: %w", err)
+		}
+
+		if resp.StatusCode == http.StatusPaymentRequired && errResp.Error != "" {
+			return PapiPermCheckSuccess{}, PAPIPlanError(errResp.Error)
 		}
 
 		return PapiPermCheckSuccess{}, fmt.Errorf("unable to query PAPI : %s (%d)", errResp.Error, resp.StatusCode)
