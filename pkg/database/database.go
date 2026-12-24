@@ -113,9 +113,20 @@ func NewClient(ctx context.Context, config *csconfig.DatabaseCfg, logger *log.En
 		client = client.Debug()
 	}
 
-	if err = client.Schema.Create(ctx,
+	// report connection errors before trying to migrate
+	if err = drv.DB().PingContext(ctx); err != nil {
+		return nil, fmt.Errorf("failed to connect to the %s database: %w", config.Type, err)
+	}
+
+	attempts := schemaCreateAttempts
+	if config.Type == "sqlite" {
+		attempts = 1 // not shared between LAPIs, and it already waits for locks
+	}
+
+	if err = createSchema(ctx, client.Schema, logger, attempts,
 		dropLegacyIndex("decisions", "decision_value"),
 		dropLegacyIndex("decisions", "decision_value_type_scope_until"),
+		dropLegacyIndex("decisions", "decision_alert_decisions"),
 	); err != nil {
 		return nil, fmt.Errorf("failed creating schema resources: %w", err)
 	}
