@@ -5,12 +5,16 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
+	"entgo.io/ent/dialect"
+	"entgo.io/ent/dialect/sql"
 	"github.com/stretchr/testify/require"
 
 	"github.com/crowdsecurity/crowdsec/pkg/database/ent"
+	"github.com/crowdsecurity/crowdsec/pkg/database/ent/alert"
 )
 
 func TestAlertsCountPerScenario(t *testing.T) {
@@ -199,4 +203,117 @@ func TestQueryAlertWithFilter_Edges(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Alerts are sorted by id, even when the clock went backwards.
+func TestQueryAlertWithFilter_SortsByID(t *testing.T) {
+	ctx := t.Context()
+	c := getDBClient(t, ctx)
+
+	now := time.Now().UTC()
+	ids := make([]int, 3)
+
+	for i := range ids {
+		a, err := c.Ent.Alert.Create().SetScenario("s").SetCreatedAt(now.Add(-time.Duration(i) * time.Hour)).Save(ctx)
+		require.NoError(t, err)
+
+		ids[i] = a.ID
+	}
+
+	alerts, err := c.QueryAlertWithFilter(ctx, map[string][]string{"sort": {"ASC"}})
+	require.NoError(t, err)
+	require.Equal(t, ids, alertIDs(alerts))
+
+	slices.Reverse(ids)
+
+	alerts, err = c.QueryAlertWithFilter(ctx, nil) // DESC by default
+	require.NoError(t, err)
+	require.Equal(t, ids, alertIDs(alerts))
+}
+
+func TestAlertOrder(t *testing.T) {
+	order := func(dialect string, param string) string {
+		s := sql.Dialect(dialect).Select().From(sql.Table(alert.Table))
+		alertOrder("DESC", map[string][]string{param: {"x"}})(s)
+
+		query, _ := s.Query()
+
+		return query
+	}
+
+	for _, param := range []string{"ip", "range", "origin", "decision_type", "has_active_decision"} {
+		require.Contains(t, order(dialect.Postgres, param), `ORDER BY "alerts"."id" + 0 DESC`, param)
+		require.Contains(t, order(dialect.SQLite, param), "ORDER BY `alerts`.`id` DESC", param)
+	}
+
+	require.Contains(t, order(dialect.Postgres, "include_capi"), `ORDER BY "alerts"."id" DESC`)
+}
+
+func TestQueryAlertWithFilter_NegativeLimit(t *testing.T) {
+	ctx := t.Context()
+	c := getDBClient(t, ctx)
+
+	createPagingAlerts(t, ctx, c, 1)
+
+	alerts, err := c.QueryAlertWithFilter(ctx, map[string][]string{"limit": {"-1"}})
+	require.NoError(t, err)
+	require.Empty(t, alerts)
+}
+
+func TestQueryAlertWithFilter_LoadsOnlyTheLimit(t *testing.T) {
+	ctx := t.Context()
+	c := getDBClient(t, ctx)
+
+	createPagingAlerts(t, ctx, c, 2*paginationSize)
+
+	loaded := 0
+
+	c.Ent.Alert.Intercept(ent.InterceptFunc(func(next ent.Querier) ent.Querier {
+		return ent.QuerierFunc(func(ctx context.Context, query ent.Query) (ent.Value, error) {
+			value, err := next.Query(ctx, query)
+			if alerts, ok := value.([]*ent.Alert); ok {
+				loaded += len(alerts)
+			}
+
+			return value, err
+		})
+	}))
+
+	for _, limit := range []int{1, 50, paginationSize + 1} {
+		loaded = 0
+
+		alerts, err := c.QueryAlertWithFilter(ctx, map[string][]string{"limit": {strconv.Itoa(limit)}})
+		require.NoError(t, err)
+		require.Len(t, alerts, limit)
+		require.Equal(t, limit, loaded)
+	}
+}
+
+// An alert created while listing must not shift the next pages.
+func TestQueryAlertWithFilter_InsertBetweenPages(t *testing.T) {
+	ctx := t.Context()
+	c := getDBClient(t, ctx)
+
+	want := createPagingAlerts(t, ctx, c, 2*paginationSize)
+	slices.Reverse(want)
+
+	inserted := false
+
+	c.Ent.Alert.Intercept(ent.InterceptFunc(func(next ent.Querier) ent.Querier {
+		return ent.QuerierFunc(func(ctx context.Context, query ent.Query) (ent.Value, error) {
+			value, err := next.Query(ctx, query)
+			if _, ok := value.([]*ent.Alert); ok && !inserted {
+				inserted = true
+
+				require.NoError(t, c.Ent.Alert.Create().SetScenario("new").Exec(ctx))
+			}
+
+			return value, err
+		})
+	}))
+
+	alerts, err := c.QueryAlertWithFilter(ctx, map[string][]string{"limit": {"0"}})
+	require.NoError(t, err)
+	require.True(t, inserted)
+	require.Equal(t, want, alertIDs(alerts))
 }
