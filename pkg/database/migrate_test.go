@@ -1,8 +1,10 @@
 package database
 
 import (
+	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -125,40 +127,74 @@ func TestDropLegacyIndexHiddenByDiff(t *testing.T) {
 	require.Zero(t, count)
 }
 
+// Another LAPI migrates the database after the changes are planned, before they are applied.
 func TestCreateSchemaRetry(t *testing.T) {
-	errConflict := errors.New("index does not exist")
-
-	tests := []struct {
-		name     string
-		failures int
-		wantErr  error
-	}{
-		{"another LAPI migrated first", 1, nil},
-		{"permanent failure", schemaCreateAttempts, errConflict},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, attempts := range []int{1, 2} {
+		t.Run(fmt.Sprintf("%d attempts", attempts), func(t *testing.T) {
 			ctx := t.Context()
 			config := &csconfig.DatabaseCfg{Type: "sqlite", DbPath: filepath.Join(t.TempDir(), "test.db")}
 			c, err := NewClient(ctx, config, nil)
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, c.Close()) })
 
-			calls := 0
-			conflict := entschema.WithDiffHook(func(next entschema.Differ) entschema.Differ {
+			typ, _, err := config.ConnectionDialect()
+			require.NoError(t, err)
+			dsn, err := config.ConnectionString()
+			require.NoError(t, err)
+			db, err := sql.Open(typ, dsn)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, db.Close()) })
+
+			_, err = db.ExecContext(ctx, "DROP INDEX decision_alert_decisions_origin")
+			require.NoError(t, err)
+
+			plans := 0
+			otherLAPI := entschema.WithDiffHook(func(next entschema.Differ) entschema.Differ {
 				return entschema.DiffFunc(func(current, desired *atlas.Schema) ([]atlas.Change, error) {
-					calls++
-					if calls <= tc.failures {
-						return nil, errConflict
+					changes, err := next.Diff(current, desired)
+
+					plans++
+					if plans == 1 {
+						other, err := NewClient(ctx, config, nil)
+						require.NoError(t, err)
+						require.NoError(t, other.Close())
 					}
-					return next.Diff(current, desired)
+
+					return changes, err
 				})
 			})
 
-			err = createSchema(ctx, c.Ent.Schema, c.Log, conflict)
-			require.ErrorIs(t, err, tc.wantErr)
-			require.Equal(t, min(tc.failures+1, schemaCreateAttempts), calls)
+			err = createSchema(ctx, c.Ent.Schema, c.Log, attempts, otherLAPI)
+			require.Equal(t, attempts, plans)
+
+			if attempts == 1 {
+				require.ErrorContains(t, err, "already exists")
+				return
+			}
+
+			require.NoError(t, err)
 		})
 	}
+}
+
+func TestCreateSchemaCanceled(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	config := &csconfig.DatabaseCfg{Type: "sqlite", DbPath: filepath.Join(t.TempDir(), "test.db")}
+	c, err := NewClient(ctx, config, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, c.Close()) })
+
+	plans := 0
+	fail := entschema.WithDiffHook(func(entschema.Differ) entschema.Differ {
+		return entschema.DiffFunc(func(_, _ *atlas.Schema) ([]atlas.Change, error) {
+			plans++
+
+			cancel()
+
+			return nil, errors.New("failed")
+		})
+	})
+
+	require.Error(t, createSchema(ctx, c.Ent.Schema, c.Log, schemaCreateAttempts, fail))
+	require.Equal(t, 1, plans)
 }

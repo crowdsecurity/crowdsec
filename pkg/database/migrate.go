@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"time"
 
 	atlas "ariga.io/atlas/sql/schema"
 	entschema "entgo.io/ent/dialect/sql/schema"
@@ -10,22 +11,29 @@ import (
 	"github.com/crowdsecurity/crowdsec/pkg/database/ent/migrate"
 )
 
-const schemaCreateAttempts = 3
+const (
+	schemaCreateAttempts = 10
+	schemaCreatePause    = 500 * time.Millisecond
+)
 
 // createSchema retries because LAPIs sharing a database can plan the same changes
 // when they start together. The losers fail, then plan again from the updated schema.
-func createSchema(ctx context.Context, schema *migrate.Schema, logger log.FieldLogger, opts ...entschema.MigrateOption) error {
-	var err error
-
-	for attempt := 1; attempt <= schemaCreateAttempts; attempt++ {
-		if err = schema.Create(ctx, opts...); err == nil || ctx.Err() != nil {
+// On MySQL the changes are applied one by one, so the pause lets the winner finish.
+func createSchema(ctx context.Context, schema *migrate.Schema, logger log.FieldLogger, attempts int, opts ...entschema.MigrateOption) error {
+	for attempt := 1; ; attempt++ {
+		err := schema.Create(ctx, opts...)
+		if err == nil || ctx.Err() != nil || attempt >= attempts {
 			return err
 		}
 
-		logger.Warnf("schema migration failed (attempt %d/%d): %s", attempt, schemaCreateAttempts, err)
-	}
+		logger.Warnf("schema migration failed (attempt %d/%d), retrying: %s", attempt, attempts, err)
 
-	return err
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(schemaCreatePause):
+		}
+	}
 }
 
 // dropLegacyIndex drops an index that is no longer part of the ent schema.
