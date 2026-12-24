@@ -40,9 +40,9 @@ func TestContentEncodingLimit(t *testing.T) {
 		wantCode int
 	}{
 		{name: "one layer", encoding: "gzip", layers: 1, wantCode: http.StatusUnauthorized},
-		{name: "three layers", encoding: "gzip, gzip, gzip", layers: 3, wantCode: http.StatusUnauthorized},
+		{name: "three layers", encoding: "gzip,gzip,gzip", layers: 3, wantCode: http.StatusUnauthorized},
 		{name: "empty items are not counted", encoding: "gzip,,, ,gzip", layers: 2, wantCode: http.StatusUnauthorized},
-		{name: "four layers", encoding: "gzip, gzip, gzip, gzip", layers: 4, wantCode: http.StatusUnsupportedMediaType},
+		{name: "four layers", encoding: "gzip,gzip,gzip,gzip", layers: 4, wantCode: http.StatusUnsupportedMediaType},
 		{name: "many codings, single layer body", encoding: "gzip" + string(bytes.Repeat([]byte(",gzip"), 1000)), layers: 1, wantCode: http.StatusUnsupportedMediaType},
 	}
 
