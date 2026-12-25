@@ -282,6 +282,8 @@ func (s *Source) setupTailForFile(file string, out chan pipeline.Event, seekEnd 
 		return fmt.Errorf("could not start tailing file %s : %w", file, err)
 	}
 
+	s.initFileMetrics(tail.Filename)
+
 	s.tailMapMutex.Lock()
 	s.tails[file] = true
 	s.tailMapMutex.Unlock()
@@ -345,10 +347,7 @@ func (s *Source) tailFile(out chan pipeline.Event, t *tomb.Tomb, tail *tail.Tail
 				metrics.FileDatasourceLinesRead.With(prometheus.Labels{"source": tail.Filename, "datasource_type": ModuleName, "acquis_type": s.config.Labels["type"]}).Inc()
 			}
 
-			src := tail.Filename
-			if s.metricsLevel == metrics.AcquisitionMetricsLevelAggregated {
-				src = filepath.Base(tail.Filename)
-			}
+			src := s.metricSource(tail.Filename)
 
 			l := pipeline.Line{
 				Raw:     trimLine(line.Text),
@@ -402,6 +401,8 @@ func (s *Source) readFile(ctx context.Context, filename string, out chan pipelin
 		scanner.Buffer(buf, s.config.MaxBufferSize)
 	}
 
+	s.initFileMetrics(filename)
+
 	for scanner.Scan() {
 		select {
 		case <-ctx.Done():
@@ -434,6 +435,30 @@ func (s *Source) readFile(ctx context.Context, filename string, out chan pipelin
 	}
 
 	return nil
+}
+
+func (s *Source) metricSource(filename string) string {
+	if s.metricsLevel == metrics.AcquisitionMetricsLevelAggregated {
+		return filepath.Base(filename)
+	}
+
+	return filename
+}
+
+func (s *Source) initFileMetrics(filename string) {
+	if s.metricsLevel == metrics.AcquisitionMetricsLevelNone {
+		return
+	}
+
+	metrics.FileDatasourceLinesRead.With(prometheus.Labels{
+		"source":          filename,
+		"datasource_type": ModuleName,
+		"acquis_type":     s.config.Labels["type"],
+	}).Add(0)
+	metrics.GlobalParserHits.With(prometheus.Labels{
+		"source": s.metricSource(filename),
+		"type":   s.GetName(),
+	}).Add(0)
 }
 
 // IsTailing returns whether a given file is currently being tailed. For testing purposes.
