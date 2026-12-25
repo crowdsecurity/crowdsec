@@ -24,9 +24,9 @@ type CancelProcessor struct {
 
 var (
 	cancelExprCacheLock sync.Mutex
-	cancelExprCache     map[string]struct {
+	cancelExprCache     = make(map[string]struct {
 		CancelOnFilter *vm.Program
-	}
+	})
 )
 
 func (p *CancelProcessor) OnBucketPour(_ *BucketFactory, msg pipeline.Event, leaky *Leaky) *pipeline.Event {
@@ -64,12 +64,6 @@ func (p *CancelProcessor) OnBucketInit(f *BucketFactory) error {
 	var err error
 	var compiledExpr struct {
 		CancelOnFilter *vm.Program
-	}
-
-	if cancelExprCache == nil {
-		cancelExprCache = make(map[string]struct {
-			CancelOnFilter *vm.Program
-		})
 	}
 
 	cancelExprCacheLock.Lock()
