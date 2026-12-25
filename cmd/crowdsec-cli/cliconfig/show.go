@@ -80,7 +80,9 @@ func (*cliConfig) template() string {
 {{- if .Crowdsec }}
 Crowdsec{{if and .Crowdsec.Enable (not (ValueBool .Crowdsec.Enable))}} (disabled){{end}}:
   - Acquisition File        : {{.Crowdsec.AcquisitionFilePath}}
-  - Parsers routines        : {{.Crowdsec.ParserRoutinesCount}}
+  - Parser routines         : {{.Crowdsec.ParserRoutinesCount}}
+  - Bucket routines         : {{.Crowdsec.BucketsRoutinesCount}}
+  - Output routines         : {{.Crowdsec.OutputRoutinesCount}}
 {{- if .Crowdsec.AcquisitionDirPath }}
   - Acquisition Folder      : {{.Crowdsec.AcquisitionDirPath}}
 {{- end }}
@@ -194,6 +196,8 @@ func (cli *cliConfig) show() error {
 
 	switch cfg.Cscli.Output {
 	case "human":
+		cfg.ResolvePipeline()
+
 		// The tests on .Enable look funny because the option has a true default which has
 		// not been set yet (we don't really load the LAPI) and go templates don't dereference
 		// pointers in boolean tests. Prefix notation is the cherry on top.

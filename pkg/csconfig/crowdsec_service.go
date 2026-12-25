@@ -197,6 +197,21 @@ func (c *Config) LoadCrowdsec() error {
 		return fmt.Errorf("load error (simulation): %w", err)
 	}
 
+	c.ResolvePipeline()
+
+	if err = c.LoadAPIClient(); err != nil {
+		return fmt.Errorf("loading api client: %w", err)
+	}
+
+	return nil
+}
+
+// ResolvePipeline applies pipeline defaults and overrides without loading acquisition files.
+func (c *Config) ResolvePipeline() {
+	if c.Crowdsec == nil {
+		return
+	}
+
 	pipelineCfg := c.Crowdsec.Pipeline
 	if pipelineCfg == nil {
 		pipelineCfg = &PipelineCfg{}
@@ -211,12 +226,6 @@ func (c *Config) LoadCrowdsec() error {
 
 	c.Crowdsec.OutputRoutinesCount = resolveRoutines("output", "output_routines", outputRoutines, c.Crowdsec.OutputRoutinesCount)
 	c.Crowdsec.PostOverflowQueueSize = resolveQueueSize(pipelineCfg.Output, defaultPostOverflowQueueSize)
-
-	if err = c.LoadAPIClient(); err != nil {
-		return fmt.Errorf("loading api client: %w", err)
-	}
-
-	return nil
 }
 
 func (c *CrowdsecServiceCfg) DumpContextConfigFile() error {
