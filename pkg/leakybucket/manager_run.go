@@ -207,7 +207,18 @@ func LoadOrStoreBucketFromHolder(
 	return leaky, nil
 }
 
-var orderEvent map[string]*sync.WaitGroup
+// pourOrder lets one event at a time reach the buckets of a partition key.
+type pourOrder struct {
+	mu      sync.Mutex     // held by the pourer until its event is processed
+	pending sync.WaitGroup // released by the bucket
+}
+
+var orderEvent sync.Map // partition key -> *pourOrder
+
+func getPourOrder(key string) *pourOrder {
+	order, _ := orderEvent.LoadOrStore(key, &pourOrder{})
+	return order.(*pourOrder)
+}
 
 func PourItemToHolders(
 	ctx context.Context,
@@ -271,22 +282,17 @@ func PourItemToHolders(
 		// finally, pour the even into the bucket
 
 		if bucket.Factory.orderEvent {
-			if orderEvent == nil {
-				orderEvent = make(map[string]*sync.WaitGroup)
-			}
-			if orderEvent[buckey] != nil {
-				orderEvent[buckey].Wait()
-			} else {
-				orderEvent[buckey] = &sync.WaitGroup{}
-			}
-
-			orderEvent[buckey].Add(1)
+			order := getPourOrder(buckey)
+			order.mu.Lock()
+			order.pending.Add(1)
 		}
 
 		err = PourItemToBucket(ctx, bucket, &holders[idx], buckets, &parsed, collector)
 
 		if bucket.Factory.orderEvent {
-			orderEvent[buckey].Wait()
+			order := getPourOrder(buckey)
+			order.pending.Wait()
+			order.mu.Unlock()
 		}
 
 		if err != nil {
