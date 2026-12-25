@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"entgo.io/ent/dialect"
+	entsql "entgo.io/ent/dialect/sql"
 	log "github.com/sirupsen/logrus"
 
 	"github.com/crowdsecurity/go-cs-lib/cstime"
@@ -803,6 +805,32 @@ func (c *Client) TotalAlerts(ctx context.Context) (int, error) {
 	return c.Ent.Alert.Query().Count(ctx)
 }
 
+// alertOrder sorts by id: it follows the insertion order, and the primary key is already sorted.
+func alertOrder(sort string, filter map[string][]string) alert.OrderOption {
+	return func(s *entsql.Selector) {
+		id := s.C(alert.FieldID)
+
+		// With a filter on decisions, PostgreSQL often expects too many matches: it reads the alerts
+		// by id until it finds enough, so all of them if there are few. An expression can't use the
+		// primary key, so the filter comes first.
+		if s.Dialect() == dialect.Postgres && filtersOnDecisions(filter) {
+			id += " + 0"
+		}
+
+		s.OrderExpr(entsql.Expr(id + " " + sort))
+	}
+}
+
+func filtersOnDecisions(filter map[string][]string) bool {
+	for _, param := range []string{"ip", "range", "origin", "decision_type", "has_active_decision"} {
+		if _, ok := filter[param]; ok {
+			return true
+		}
+	}
+
+	return false
+}
+
 func (c *Client) QueryAlertWithFilter(ctx context.Context, filter map[string][]string) ([]*ent.Alert, error) {
 	sort := "DESC" // we sort by desc by default
 
@@ -825,10 +853,14 @@ func (c *Client) QueryAlertWithFilter(ctx context.Context, filter map[string][]s
 		limit = limitConv
 	}
 
-	offset := 0
 	ret := make([]*ent.Alert, 0)
 
-	for {
+	for limit == 0 || len(ret) < limit {
+		pageSize := paginationSize
+		if limit != 0 {
+			pageSize = min(pageSize, limit-len(ret))
+		}
+
 		alerts := c.Ent.Alert.Query()
 
 		alerts, err := applyAlertFilter(alerts, filter)
@@ -849,51 +881,30 @@ func (c *Client) QueryAlertWithFilter(ctx context.Context, filter map[string][]s
 			WithMetas().
 			WithOwner()
 
-		if limit == 0 {
-			limit, err = alerts.Count(ctx)
-			if err != nil {
-				return nil, fmt.Errorf("unable to count nb alerts: %w", err)
+		alerts = alerts.Order(alertOrder(sort, filter))
+
+		// Continue from the last id: with an offset, each page reads all the previous ones again.
+		if len(ret) > 0 {
+			lastID := ret[len(ret)-1].ID
+			if sort == "ASC" {
+				alerts = alerts.Where(alert.IDGT(lastID))
+			} else {
+				alerts = alerts.Where(alert.IDLT(lastID))
 			}
 		}
 
-		if sort == "ASC" {
-			alerts = alerts.Order(ent.Asc(alert.FieldCreatedAt), ent.Asc(alert.FieldID))
-		} else {
-			alerts = alerts.Order(ent.Desc(alert.FieldCreatedAt), ent.Desc(alert.FieldID))
-		}
-
-		result, err := alerts.Limit(paginationSize).Offset(offset).All(ctx)
+		result, err := alerts.Limit(pageSize).All(ctx)
 		if err != nil {
-			return nil, fmt.Errorf("pagination size: %d, offset: %d: %w: %w", paginationSize, offset, err, QueryFail)
+			return nil, fmt.Errorf("pagination size: %d, already loaded: %d: %w: %w", pageSize, len(ret), err, QueryFail)
 		}
 
-		if len(result) == 0 { // no results, no need to try to paginate further
-			c.Log.Debugf("Pagination done because no results found at offset %d | len(ret) %d", offset, len(ret))
+		ret = append(ret, result...)
+
+		c.Log.Debugf("QueryAlertWithFilter: pagination size %d, got %d results, total %d, limit %d", pageSize, len(result), len(ret), limit)
+
+		if len(result) < pageSize {
 			break
 		}
-
-		log.Debugf("QueryAlertWithFilter: pagination size %d, offset %d, got %d results", paginationSize, offset, len(result))
-		log.Debugf("diff is %d, limit is %d", limit-len(ret), limit)
-
-		if diff := limit - len(ret); diff < paginationSize {
-			if len(result) < diff {
-				ret = append(ret, result...)
-				c.Log.Debugf("Pagination done, %d < %d", len(result), diff)
-
-				break
-			}
-
-			ret = append(ret, result[0:diff]...)
-		} else {
-			ret = append(ret, result...)
-		}
-
-		if len(ret) == limit || len(result) < paginationSize {
-			c.Log.Debugf("Pagination done len(ret) = %d", len(ret))
-			break
-		}
-
-		offset += paginationSize
 	}
 
 	return ret, nil
