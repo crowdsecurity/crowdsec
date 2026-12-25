@@ -3,6 +3,7 @@ package climetrics
 import (
 	"fmt"
 	"io"
+	"maps"
 
 	"github.com/jedib0t/go-pretty/v6/table"
 	log "github.com/sirupsen/logrus"
@@ -31,6 +32,12 @@ func (s statAcquis) Process(source, metric string, val int) {
 func (s statAcquis) Table(out io.Writer, wantColor string, noUnit bool, showEmpty bool) {
 	t := cstable.New(out, wantColor).Writer
 	t.AppendHeader(table.Row{"Source", "Lines read", "Lines parsed", "Lines unparsed", "Lines poured to bucket", "Lines whitelisted"})
+
+	// Postoverflow whitelist hits have no type or source. Keep them in JSON.
+	if row := s[":"]; len(row) == 1 && row["whitelisted"] != 0 {
+		s = maps.Clone(s)
+		delete(s, ":")
+	}
 
 	keys := []string{"reads", "parsed", "unparsed", "pour", "whitelisted"}
 
