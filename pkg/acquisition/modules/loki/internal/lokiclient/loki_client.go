@@ -48,7 +48,7 @@ type Config struct {
 	Limit    int
 }
 
-func updateURI(uri string, lq LokiQueryRangeResponse, infinite bool) (string, error) {
+func updateURI(uri string, lq LokiQueryRangeResponse, infinite bool, delay time.Duration) (string, error) {
 	u, err := url.Parse(uri)
 	if err != nil {
 		return "", fmt.Errorf("invalid Loki URL %q: %w", uri, err)
@@ -72,7 +72,7 @@ func updateURI(uri string, lq LokiQueryRangeResponse, infinite bool) (string, er
 	// re-fetching already-processed logs. Only end is moved forward below.
 
 	if infinite {
-		queryParams.Set("end", strconv.FormatInt(time.Now().UnixNano(), 10))
+		queryParams.Set("end", strconv.FormatInt(time.Now().Add(-delay).UnixNano(), 10))
 	}
 
 	u.RawQuery = queryParams.Encode()
@@ -184,7 +184,7 @@ func (lc *LokiClient) queryRange(ctx context.Context, uri string, c chan *LokiQu
 				}
 			}
 
-			uri, err = updateURI(uri, lq, infinite)
+			uri, err = updateURI(uri, lq, infinite, lc.delay())
 			if err != nil {
 				return fmt.Errorf("querying range: %w", err)
 			}
@@ -301,11 +301,22 @@ func (lc *LokiClient) Tail(ctx context.Context) (chan *LokiResponse, error) {
 	return responseChan, nil
 }
 
+// delay keeps a continuous query_range behind real time: all streams share one cursor, so a line that
+// reaches Loki after a newer line of another stream was read would be skipped.
+func (lc *LokiClient) delay() time.Duration {
+	return time.Duration(lc.config.DelayFor) * time.Second
+}
+
 func (lc *LokiClient) QueryRange(ctx context.Context, infinite bool) chan *LokiQueryRangeResponse {
+	end := time.Now()
+	if infinite {
+		end = end.Add(-lc.delay())
+	}
+
 	url := lc.getURLFor("loki/api/v1/query_range", map[string]string{
 		"query":     lc.config.Query,
-		"start":     strconv.FormatInt(time.Now().Add(-lc.config.Since).UnixNano(), 10),
-		"end":       strconv.FormatInt(time.Now().UnixNano(), 10),
+		"start":     strconv.FormatInt(end.Add(-lc.config.Since).UnixNano(), 10),
+		"end":       strconv.FormatInt(end.UnixNano(), 10),
 		"limit":     strconv.Itoa(lc.config.Limit),
 		"direction": "forward",
 	})

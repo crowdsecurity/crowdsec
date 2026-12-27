@@ -105,6 +105,7 @@ func (l *Source) Configure(_ context.Context, config []byte, logger *log.Entry, 
 		Username:        l.Config.Auth.Username,
 		Password:        l.Config.Auth.Password,
 		FailMaxDuration: l.Config.MaxFailureDuration,
+		DelayFor:        int(l.Config.DelayFor / time.Second),
 	}
 
 	l.Client = lokiclient.NewLokiClient(clientConfig)
