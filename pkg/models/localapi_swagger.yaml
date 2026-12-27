@@ -884,6 +884,8 @@ definitions:
     properties:
       machine_id:
         type: string
+        pattern: '^[\p{L}\p{N}_.@:/+=,%][\p{L}\p{N}_.@:/+=,%-]*$'
+        maxLength: 255
       password:
         type: string
         format: password

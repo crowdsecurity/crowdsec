@@ -21,6 +21,8 @@ type WatcherRegistrationRequest struct {
 
 	// machine id
 	// Required: true
+	// Max Length: 255
+	// Pattern: ^[\p{L}\p{N}_.@:/+=,%][\p{L}\p{N}_.@:/+=,%-]*$
 	MachineID *string `json:"machine_id"`
 
 	// password
@@ -59,6 +61,14 @@ func (m *WatcherRegistrationRequest) Validate(formats strfmt.Registry) error {
 func (m *WatcherRegistrationRequest) validateMachineID(formats strfmt.Registry) error {
 
 	if err := validate.Required("machine_id", "body", m.MachineID); err != nil {
+		return err
+	}
+
+	if err := validate.MaxLength("machine_id", "body", *m.MachineID, 255); err != nil {
+		return err
+	}
+
+	if err := validate.Pattern("machine_id", "body", *m.MachineID, `^[\p{L}\p{N}_.@:/+=,%][\p{L}\p{N}_.@:/+=,%-]*$`); err != nil {
 		return err
 	}
 
