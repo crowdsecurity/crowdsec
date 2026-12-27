@@ -226,7 +226,7 @@ teardown() {
 
 @test "'cscli completion' with or without configuration file" {
     rune -0 cscli completion bash
-    assert_output --partial "# bash completion for cscli"
+    assert_output --partial "# bash completion V2 for cscli"
     rune -0 cscli completion zsh
     assert_output --partial "# zsh completion for cscli"
     rune -0 cscli completion powershell
@@ -236,7 +236,7 @@ teardown() {
 
     rm "$CONFIG_YAML"
     rune -0 cscli completion bash
-    assert_output --partial "# bash completion for cscli"
+    assert_output --partial "# bash completion V2 for cscli"
 }
 
 @test "cscli support <unknown command>" {

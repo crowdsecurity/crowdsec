@@ -23,6 +23,7 @@ import (
 	"github.com/crowdsecurity/go-cs-lib/cstime"
 
 	"github.com/crowdsecurity/crowdsec/cmd/crowdsec-cli/core/args"
+	"github.com/crowdsecurity/crowdsec/cmd/crowdsec-cli/core/completion"
 	"github.com/crowdsecurity/crowdsec/cmd/crowdsec-cli/core/csformat"
 	"github.com/crowdsecurity/crowdsec/cmd/crowdsec-cli/core/cstable"
 	"github.com/crowdsecurity/crowdsec/cmd/crowdsec-cli/core/require"
@@ -70,7 +71,7 @@ func (cli *cliAllowLists) validAllowlists(cmd *cobra.Command, args []string, toC
 	ret := []string{}
 
 	for _, allowlist := range allowlists {
-		if strings.Contains(allowlist.Name, toComplete) && !slices.Contains(args, allowlist.Name) && !allowlist.FromConsole {
+		if strings.Contains(allowlist.Name, toComplete) && !slices.Contains(args, allowlist.Name) && completion.IsSafe(allowlist.Name) && !allowlist.FromConsole {
 			ret = append(ret, allowlist.Name)
 		}
 	}
@@ -106,7 +107,7 @@ func (cli *cliAllowLists) validAllowlistsWithConsole(cmd *cobra.Command, args []
 	ret := []string{}
 
 	for _, allowlist := range allowlists {
-		if strings.Contains(allowlist.Name, toComplete) && !slices.Contains(args, allowlist.Name) {
+		if strings.Contains(allowlist.Name, toComplete) && !slices.Contains(args, allowlist.Name) && completion.IsSafe(allowlist.Name) {
 			ret = append(ret, allowlist.Name)
 		}
 	}
