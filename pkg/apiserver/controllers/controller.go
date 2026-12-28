@@ -122,7 +122,6 @@ func (c *Controller) NewV1() error {
 	groupV1.POST("/watchers/login", unauthBodyLimit, c.HandlerV1.Middlewares.JWT.Middleware.LoginHandler)
 
 	jwtAuth := groupV1.Group("")
-	jwtAuth.GET("/refresh_token", c.HandlerV1.Middlewares.JWT.Middleware.RefreshHandler)
 	jwtAuth.Use(authBodyLimit, c.HandlerV1.Middlewares.JWT.Middleware.MiddlewareFunc(), v1.PrometheusMachinesMiddleware)
 	{
 		jwtAuth.POST("/alerts", c.HandlerV1.CreateAlert)
@@ -173,7 +172,6 @@ func (c *Controller) NewV2() error {
 	v2.POST("/watchers/login", handlerV2.Middlewares.JWT.Middleware.LoginHandler)
 
 	jwtAuth := v2.Group("")
-	jwtAuth.GET("/refresh_token", handlerV2.Middlewares.JWT.Middleware.RefreshHandler)
 	jwtAuth.Use(handlerV2.Middlewares.JWT.Middleware.MiddlewareFunc())
 	{
 		jwtAuth.POST("/alerts", handlerV2.CreateAlert)

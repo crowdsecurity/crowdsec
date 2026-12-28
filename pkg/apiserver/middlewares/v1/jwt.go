@@ -295,7 +295,6 @@ func NewJWT(dbClient *database.Client) (*JWT, error) {
 		Realm:           "Crowdsec API local",
 		Key:             secret,
 		Timeout:         time.Hour,
-		MaxRefresh:      time.Hour,
 		IdentityKey:     MachineIDKey,
 		PayloadFunc:     PayloadFunc,
 		IdentityHandler: IdentityHandler,
