@@ -359,18 +359,7 @@ func (cli *cliSupport) dumpConfigYAML(zw *zip.Writer) error {
 
 	cfg := cli.cfg()
 
-	config, err := os.ReadFile(cfg.FilePath)
-	if err != nil {
-		return fmt.Errorf("could not read config file: %w", err)
-	}
-
-	r := regexp.MustCompile(`(\s+password:|\s+user:|\s+host:)\s+.*`)
-
-	redacted := r.ReplaceAll(config, []byte("$1 ****REDACTED****"))
-
-	cli.writeToZip(zw, SUPPORT_CROWDSEC_CONFIG_PATH, time.Now(), bytes.NewReader(redacted))
-
-	return nil
+	return cli.writeRedactedToZip(zw, SUPPORT_CROWDSEC_CONFIG_PATH, cfg.FilePath, redactMainConfig)
 }
 
 func (cli *cliSupport) dumpPprof(ctx context.Context, zw *zip.Writer, pprofCfg csconfig.PProfCfg, endpoint string) error {
@@ -424,7 +413,9 @@ func (cli *cliSupport) dumpAcquisitionConfig(zw *zip.Writer) {
 
 	for _, filename := range cfg.Crowdsec.AcquisitionFiles {
 		fname := strings.ReplaceAll(filename, string(filepath.Separator), "___")
-		cli.writeFileToZip(zw, SUPPORT_ACQUISITION_DIR+fname, filename)
+		if err := cli.writeRedactedToZip(zw, SUPPORT_ACQUISITION_DIR+fname, filename, redactAcquisition); err != nil {
+			log.Errorf("could not collect acquisition file: %s", err)
+		}
 	}
 }
 
@@ -441,7 +432,7 @@ func (cli *cliSupport) dumpLogs(zw *zip.Writer) error {
 	}
 
 	for _, filename := range logFiles {
-		cli.writeFileToZip(zw, SUPPORT_LOG_DIR+filepath.Base(filename), filename)
+		cli.writeLogToZip(zw, SUPPORT_LOG_DIR+filepath.Base(filename), filename)
 	}
 
 	return nil
@@ -521,6 +512,50 @@ func (cli *cliSupport) writeFileToZip(zw *zip.Writer, filename string, fromFile 
 	defer fin.Close()
 
 	cli.writeToZip(zw, filename, mtime, fin)
+}
+
+// writeLogToZip is like writeFileToZip, but removes the credentials from the logged URLs
+func (cli *cliSupport) writeLogToZip(zw *zip.Writer, filename string, fromFile string) {
+	mtime := time.Now()
+	if fi, err := os.Stat(fromFile); err == nil {
+		mtime = fi.ModTime()
+	}
+
+	fin, err := os.Open(fromFile)
+	if err != nil {
+		log.Errorf("could not open file %s: %s", fromFile, err)
+		return
+	}
+	defer fin.Close()
+
+	cli.writeToZip(zw, filename, mtime, newLogRedactor(fin))
+}
+
+// writeRedactedToZip adds a file to the zip archive without its credentials, and retains the mtime
+func (cli *cliSupport) writeRedactedToZip(
+	zw *zip.Writer,
+	filename string,
+	fromFile string,
+	redact func([]byte) ([]byte, error),
+) error {
+	content, err := os.ReadFile(fromFile)
+	if err != nil {
+		return err
+	}
+
+	redacted, err := redact(content)
+	if err != nil {
+		return fmt.Errorf("%s: %w", fromFile, err)
+	}
+
+	mtime := time.Now()
+	if fi, err := os.Stat(fromFile); err == nil {
+		mtime = fi.ModTime()
+	}
+
+	cli.writeToZip(zw, filename, mtime, bytes.NewReader(redacted))
+
+	return nil
 }
 
 func (cli *cliSupport) dump(ctx context.Context, outFile string, fast bool) error {
@@ -696,7 +731,7 @@ func (cli *cliSupport) NewDumpCmd() *cobra.Command {
 - Installed collections, parsers, scenarios...
 - Bouncers and machines list
 - CAPI/LAPI status
-- Crowdsec config (sensitive information like username and password are redacted)
+- Crowdsec and acquisition config (credentials, tokens, HTTP header values and comments are removed)
 - Crowdsec metrics
 - Stack trace in case of process crash`,
 		Example: `cscli support dump

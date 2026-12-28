@@ -30,14 +30,14 @@ const (
 )
 
 type DatabaseCfg struct {
-	User             string      `yaml:"user"`
-	Password         string      `yaml:"password"`
+	User             string      `yaml:"user" sensitive:"true"`
+	Password         string      `yaml:"password" sensitive:"true"`
 	DbName           string      `yaml:"db_name"`
 	SSLMode          string      `yaml:"sslmode"`
 	SSLCACert        string      `yaml:"ssl_ca_cert"`
 	SSLClientCert    string      `yaml:"ssl_client_cert"`
 	SSLClientKey     string      `yaml:"ssl_client_key"`
-	Host             string      `yaml:"host"`
+	Host             string      `yaml:"host" sensitive:"true"`
 	Port             int         `yaml:"port"`
 	DbPath           string      `yaml:"db_path"`
 	Type             string      `yaml:"type"`

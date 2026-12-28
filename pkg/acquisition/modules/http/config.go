@@ -28,7 +28,7 @@ type Configuration struct {
 	Path                              string            `yaml:"path"`
 	AuthType                          string            `yaml:"auth_type"`
 	BasicAuth                         *BasicAuthConfig  `yaml:"basic_auth"`
-	Headers                           map[string]string `yaml:"headers"`
+	Headers                           map[string]string `yaml:"headers" sensitive:"true"`
 	TLS                               *TLSConfig        `yaml:"tls"`
 	CustomStatusCode                  *int              `yaml:"custom_status_code"`
 	CustomHeaders                     map[string]string `yaml:"custom_headers"`
@@ -55,8 +55,8 @@ func ConfigurationFromYAML(y []byte) (Configuration, error) {
 }
 
 type BasicAuthConfig struct {
-	Username string `yaml:"username"`
-	Password string `yaml:"password"`
+	Username string `yaml:"username" sensitive:"true"`
+	Password string `yaml:"password" sensitive:"true"`
 }
 
 type TLSConfig struct {
