@@ -1,4 +1,4 @@
-FROM docker.io/golang:1.27-alpine3.23 AS build
+FROM docker.io/golang:1.27-alpine3.24 AS build
 
 ARG BUILD_VERSION
 
@@ -15,7 +15,7 @@ RUN apk add --no-cache git g++ gcc libc-dev make bash gettext binutils-gold core
     cd re2-${RE2_VERSION} && \
     make install && \
     echo "githubciXXXXXXXXXXXXXXXXXXXXXXXX" > /etc/machine-id && \
-    go install github.com/mikefarah/yq/v4@v4.50.1
+    go install github.com/mikefarah/yq/v4@v4.54.3
 
 COPY . .
 
