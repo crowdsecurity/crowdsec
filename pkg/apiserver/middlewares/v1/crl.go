@@ -1,8 +1,10 @@
 package v1
 
 import (
+	"bytes"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"os"
 	"sync"
@@ -39,6 +41,19 @@ func NewCRLChecker(crlPath string, onLoad func(), logger *log.Entry) (*CRLChecke
 func (*CRLChecker) decodeCRLs(content []byte) ([]*x509.RevocationList, error) {
 	var crls []*x509.RevocationList
 
+	// pem.Decode silently skips damaged blocks, so count how many we should get
+	expected := 0
+
+	for line := range bytes.Lines(content) {
+		if bytes.HasPrefix(line, []byte("-----BEGIN")) {
+			expected++
+		}
+	}
+
+	if expected == 0 {
+		return nil, errors.New("could not parse file: no PEM block found")
+	}
+
 	for {
 		block, rest := pem.Decode(content)
 		if block == nil {
@@ -56,18 +71,22 @@ func (*CRLChecker) decodeCRLs(content []byte) ([]*x509.RevocationList, error) {
 		crls = append(crls, crl)
 	}
 
+	if len(crls) != expected {
+		return nil, fmt.Errorf("could not parse file: %d of %d PEM blocks are incomplete or malformed", expected-len(crls), expected)
+	}
+
 	return crls, nil
 }
 
 // refresh() reads the CRL file if new or changed since the last time
 func (cc *CRLChecker) refresh() error {
+	cc.mu.Lock()
+	defer cc.mu.Unlock()
+
 	// noop if lastLoad is less than 5 seconds ago
 	if time.Since(cc.lastLoad) < 5*time.Second {
 		return nil
 	}
-
-	cc.mu.Lock()
-	defer cc.mu.Unlock()
 
 	cc.logger.Debugf("loading CRL file from %s", cc.path)
 
@@ -87,11 +106,12 @@ func (cc *CRLChecker) refresh() error {
 		return fmt.Errorf("could not read CRL file: %w", err)
 	}
 
-	cc.crls, err = cc.decodeCRLs(crlContent)
+	crls, err := cc.decodeCRLs(crlContent)
 	if err != nil {
 		return err
 	}
 
+	cc.crls = crls
 	cc.fileInfo = fileInfo
 	cc.lastLoad = time.Now()
 	cc.onLoad()
@@ -108,6 +128,10 @@ func (cc *CRLChecker) isRevokedBy(cert *x509.Certificate, issuer *x509.Certifica
 	}
 
 	err := cc.refresh()
+
+	cc.mu.RLock()
+	defer cc.mu.RUnlock()
+
 	if err != nil {
 		// we can't quit obviously, so we just log the error and continue
 		// but we can assume we have loaded a CRL, or it would have quit the first time
@@ -116,9 +140,6 @@ func (cc *CRLChecker) isRevokedBy(cert *x509.Certificate, issuer *x509.Certifica
 	}
 
 	now := time.Now().UTC()
-
-	cc.mu.RLock()
-	defer cc.mu.RUnlock()
 
 	for _, crl := range cc.crls {
 		if err := crl.CheckSignatureFrom(issuer); err != nil {
