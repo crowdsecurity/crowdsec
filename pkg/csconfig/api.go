@@ -355,6 +355,21 @@ func (c *LocalApiServerCfg) ClientURL() string {
 	return ""
 }
 
+func (c *LocalApiServerCfg) loadTrustedProxies(inCli bool) {
+	if c.UseForwardedForHeaders && c.TrustedProxies == nil {
+		if !inCli {
+			log.Warning("use_forwarded_for_headers is enabled but trusted_proxies is not set: ANY client can spoof its IP address, " +
+				"including to bypass trusted_ips. Set api.server.trusted_proxies to the addresses of your reverse proxies.")
+		}
+
+		c.TrustedProxies = &[]string{"0.0.0.0/0"}
+	}
+
+	if c.TrustedProxies != nil {
+		c.UseForwardedForHeaders = true
+	}
+}
+
 func (c *Config) LoadAPIServer(inCli bool, skipOnlineCreds bool) error {
 	if c.DisableAPI {
 		log.Warning("crowdsec local API is disabled from flag")
@@ -434,13 +449,7 @@ func (c *Config) LoadAPIServer(inCli bool, skipOnlineCreds bool) error {
 		log.Infof("auto LAPI registration enabled for ranges %+v", c.API.Server.AutoRegister.AllowedRanges)
 	}
 
-	if c.API.Server.UseForwardedForHeaders && c.API.Server.TrustedProxies == nil {
-		c.API.Server.TrustedProxies = &[]string{"0.0.0.0/0"}
-	}
-
-	if c.API.Server.TrustedProxies != nil {
-		c.API.Server.UseForwardedForHeaders = true
-	}
+	c.API.Server.loadTrustedProxies(inCli)
 
 	if err := c.API.Server.LoadProfiles(); err != nil {
 		return fmt.Errorf("while loading profiles for LAPI: %w", err)

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	log "github.com/sirupsen/logrus"
+	logtest "github.com/sirupsen/logrus/hooks/test"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
@@ -285,6 +286,56 @@ func TestLoadAPIServer(t *testing.T) {
 			}
 
 			assert.Equal(t, tc.expected, tc.input.API.Server)
+		})
+	}
+}
+
+func TestLoadAPIServerTrustedProxiesWarning(t *testing.T) {
+	const warning = "trusted_proxies is not set"
+
+	tests := []struct {
+		name     string
+		input    string
+		inCli    bool
+		wantWarn bool
+	}{
+		{name: "headers not used", input: ""},
+		{name: "headers used, no proxies", input: "use_forwarded_for_headers: true", wantWarn: true},
+		{name: "headers used, no proxies, trusted_ips set", input: "{use_forwarded_for_headers: true, trusted_ips: [10.0.0.1]}", wantWarn: true},
+		{name: "headers used, no proxies, in cscli", input: "use_forwarded_for_headers: true", inCli: true},
+		{name: "headers used, with proxies", input: "{use_forwarded_for_headers: true, trusted_proxies: [10.0.0.1]}"},
+		{name: "only proxies", input: "trusted_proxies: [10.0.0.1]"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			server := &LocalApiServerCfg{}
+			require.NoError(t, yaml.Unmarshal([]byte(tc.input), server))
+			server.ListenURI = "127.0.0.1:8080"
+			server.ProfilesPath = "./testdata/profiles.yaml"
+
+			cfg := &Config{
+				API:      &APICfg{Server: server},
+				DbConfig: &DatabaseCfg{Type: "sqlite", DbPath: "./testdata/test.db"},
+				Common:   &CommonCfg{},
+			}
+
+			oldHooks := log.StandardLogger().ReplaceHooks(log.LevelHooks{})
+			t.Cleanup(func() { log.StandardLogger().ReplaceHooks(oldHooks) })
+
+			hook := logtest.NewGlobal()
+
+			require.NoError(t, cfg.LoadAPIServer(tc.inCli, false))
+
+			warned := false
+
+			for _, entry := range hook.AllEntries() {
+				if entry.Level == log.WarnLevel && strings.Contains(entry.Message, warning) {
+					warned = true
+				}
+			}
+
+			require.Equal(t, tc.wantWarn, warned)
 		})
 	}
 }
