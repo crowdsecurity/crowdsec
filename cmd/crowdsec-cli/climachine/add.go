@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"unicode/utf8"
 
 	"github.com/AlecAivazis/survey/v2"
 	"github.com/go-openapi/strfmt"
@@ -16,6 +17,9 @@ import (
 	"github.com/crowdsecurity/crowdsec/pkg/csconfig"
 	"github.com/crowdsecurity/crowdsec/pkg/types"
 )
+
+// same as maxLength in localapi_swagger.yaml: LAPI refuses logins above it
+const maxMachineIDLength = 255
 
 func (cli *cliMachines) add(ctx context.Context, args []string, machinePassword string, dumpFile string, apiURL string, interactive bool, autoAdd bool, force bool) error {
 	var (
@@ -35,6 +39,10 @@ func (cli *cliMachines) add(ctx context.Context, args []string, machinePassword 
 		}
 	} else {
 		machineID = args[0]
+	}
+
+	if utf8.RuneCountInString(machineID) > maxMachineIDLength {
+		return fmt.Errorf("machine name too long (max %d characters)", maxMachineIDLength)
 	}
 
 	clientCfg := cli.cfg().API.Client

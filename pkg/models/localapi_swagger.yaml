@@ -902,6 +902,7 @@ definitions:
     properties:
       machine_id:
         type: string
+        maxLength: 255
       password:
         type: string
         format: password

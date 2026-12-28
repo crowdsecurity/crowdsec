@@ -45,6 +45,12 @@ teardown() {
     assert_stderr --partial "password too long (max 72 characters)"
 }
 
+@test "machine names have a size limit" {
+    rune -1 cscli machines add -a -f /dev/null "$(printf '%256s' '' | tr ' ' x)"
+    assert_stderr --partial "machine name too long (max 255 characters)"
+    rune -0 cscli machines add -a -f /dev/null "$(printf '%255s' '' | tr ' ' x)"
+}
+
 @test "add a new machine and delete it" {
     rune -0 cscli machines add -a -f /dev/null CiTestMachine -o human
     assert_stderr --partial "Machine 'CiTestMachine' successfully added to the local API"
