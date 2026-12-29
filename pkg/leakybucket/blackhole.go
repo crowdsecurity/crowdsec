@@ -2,6 +2,7 @@ package leakybucket
 
 import (
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/crowdsecurity/crowdsec/pkg/pipeline"
@@ -13,7 +14,9 @@ type hiddenKey struct {
 }
 
 type BlackholeProcessor struct {
-	duration   time.Duration
+	duration time.Duration
+	// The scenario's buckets share this processor, and overflow in their own goroutines.
+	mu         sync.Mutex
 	hiddenKeys []hiddenKey
 	DumbProcessor
 }
@@ -36,6 +39,9 @@ func (p *BlackholeProcessor) OnBucketOverflow(
 	alert pipeline.RuntimeAlert,
 	queue *pipeline.Queue,
 ) (pipeline.RuntimeAlert, *pipeline.Queue) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
 	var blackholed = false
 	var tmp []hiddenKey
 	// search if we are blackholed and refresh the slice
