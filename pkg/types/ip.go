@@ -95,6 +95,37 @@ func uint2int(u uint64) int64 {
 	return ret
 }
 
+// int2uint is the inverse of uint2int.
+func int2uint(i int64) uint64 {
+	if i == math.MaxInt64 {
+		return math.MaxUint64
+	}
+
+	return uint64(i) + math.MaxInt64
+}
+
+// NetworkStarts returns the start of every network that can contain the given address,
+// one per prefix length. Both are encoded as in Addr2Ints(). For IPv6, they are the upper
+// 64 bits: they don't change for prefixes longer than /64.
+func NetworkStarts(size int, addr int64) []int64 {
+	bits := 64
+	if size == 4 {
+		bits = 32
+	}
+
+	starts := make([]int64, 0, bits+1)
+	starts = append(starts, addr)
+
+	for hostBits := 1; hostBits <= bits; hostBits++ {
+		start := uint2int(int2uint(addr) >> hostBits << hostBits)
+		if start != starts[len(starts)-1] {
+			starts = append(starts, start)
+		}
+	}
+
+	return starts
+}
+
 /*size (16|4), network, suffix, error*/
 func IP2Ints(pip net.IP) (int, int64, int64, error) {
 	var ip_nw, ip_sfx uint64
