@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/oschwald/geoip2-golang"
+
 	log "github.com/sirupsen/logrus"
 
 	"github.com/crowdsecurity/crowdsec/pkg/dnscache"
@@ -257,12 +259,21 @@ func (l *lazyASN) get() uint {
 
 	l.done = true
 
-	if geoIPASNReader == nil {
-		log.Debugf("MatchKnownBot: GeoLite2-ASN database not loaded, skipping ASN checks")
+	if !asnLoaded() {
+		log.Debugf("MatchKnownBot: ASN database not loaded, skipping ASN checks")
 		return 0
 	}
 
-	record, err := geoIPASNReader.ASN(l.addr.AsSlice())
+	var (
+		record *geoip2.ASN
+		err    error
+	)
+
+	if ip2locationASNBIN != nil {
+		record, err = ip2locationASNLookup(l.addr.String())
+	} else {
+		record, err = geoIPASNReader.ASN(l.addr.AsSlice())
+	}
 	if err != nil {
 		log.Debugf("MatchKnownBot: ASN lookup for %s: %s", l.addr, err)
 		return 0
