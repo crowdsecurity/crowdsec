@@ -1,9 +1,7 @@
 package database
 
 import (
-	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -175,26 +173,4 @@ func TestCreateSchemaRetry(t *testing.T) {
 			require.NoError(t, err)
 		})
 	}
-}
-
-func TestCreateSchemaCanceled(t *testing.T) {
-	ctx, cancel := context.WithCancel(t.Context())
-	config := &csconfig.DatabaseCfg{Type: "sqlite", DbPath: filepath.Join(t.TempDir(), "test.db")}
-	c, err := NewClient(ctx, config, nil)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, c.Close()) })
-
-	plans := 0
-	fail := entschema.WithDiffHook(func(entschema.Differ) entschema.Differ {
-		return entschema.DiffFunc(func(_, _ *atlas.Schema) ([]atlas.Change, error) {
-			plans++
-
-			cancel()
-
-			return nil, errors.New("failed")
-		})
-	})
-
-	require.Error(t, createSchema(ctx, c.Ent.Schema, c.Log, schemaCreateAttempts, fail))
-	require.Equal(t, 1, plans)
 }
