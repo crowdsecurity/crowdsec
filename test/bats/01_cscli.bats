@@ -74,6 +74,23 @@ teardown() {
     assert_stderr --partial 'unknown command "foobar" for "cscli config"'
 }
 
+@test "cscli config show - effective pipeline routines" {
+    cat >"${CONFIG_YAML}.local" <<'EOF'
+crowdsec_service:
+  parser_routines: 2
+  buckets_routines: 3
+  output_routines: 4
+  pipeline:
+    bucket:
+      routines: 5
+EOF
+
+    rune -0 cscli config show -o human
+    assert_line --regexp 'Bucket routines +: 5$'
+    assert_line --regexp 'Parser routines +: 2$'
+    assert_line --regexp 'Output routines +: 4$'
+}
+
 @test "cscli config show" {
     rune -0 cscli config show -o human
     assert_output --partial "Global:"
