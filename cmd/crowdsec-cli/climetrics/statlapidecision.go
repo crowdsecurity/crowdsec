@@ -3,7 +3,6 @@ package climetrics
 import (
 	"fmt"
 	"io"
-	"strconv"
 
 	"github.com/jedib0t/go-pretty/v6/table"
 
@@ -50,8 +49,8 @@ func (s statLapiDecision) Table(out io.Writer, wantColor string, noUnit bool, sh
 	for bouncer, hits := range s {
 		t.AppendRow(table.Row{
 			bouncer,
-			strconv.Itoa(hits.Empty),
-			strconv.Itoa(hits.NonEmpty),
+			formatNumber(int64(hits.Empty), !noUnit),
+			formatNumber(int64(hits.NonEmpty), !noUnit),
 		})
 
 		numRows++
