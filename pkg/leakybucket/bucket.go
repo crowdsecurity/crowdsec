@@ -166,9 +166,6 @@ func (l *Leaky) LeakRoutine(ctx context.Context, gate pourGate) {
 				msg = processor.OnBucketPour(l.Factory, *msg, l)
 				// if &msg == nil we stop processing
 				if msg == nil {
-					if l.Factory.orderEvent {
-						orderEvent[l.Mapkey].Done()
-					}
 					goto End
 				}
 			}
@@ -182,9 +179,6 @@ func (l *Leaky) LeakRoutine(ctx context.Context, gate pourGate) {
 			for _, processor := range processors {
 				msg = processor.AfterBucketPour(l.Factory, *msg, l)
 				if msg == nil {
-					if l.Factory.orderEvent {
-						orderEvent[l.Mapkey].Done()
-					}
 					goto End
 				}
 			}
@@ -203,10 +197,6 @@ func (l *Leaky) LeakRoutine(ctx context.Context, gate pourGate) {
 				}
 			}
 			firstEvent = false
-			// we overflowed
-			if l.Factory.orderEvent {
-				orderEvent[l.Mapkey].Done()
-			}
 		// suiciiiide
 		case <-l.Suicide:
 			// don't wait defer to close the channel, in case we are blocked before returning
@@ -223,7 +213,7 @@ func (l *Leaky) LeakRoutine(ctx context.Context, gate pourGate) {
 				// a counter bucket reached its deadline: this is a real overflow,
 				// emit it through the same path as a capacity overflow.
 				l.logger.Infof("Timed Overflow")
-				l.overflow(l.Queue)
+				l.AllOut <- l.buildOverflow(l.Queue)
 			} else {
 				l.logger.Debugf("bucket underflow, destroy")
 				l.markDone()
@@ -239,11 +229,23 @@ func (l *Leaky) LeakRoutine(ctx context.Context, gate pourGate) {
 		}
 	End:
 		// An event source (Pour or an overflow processor) may have decided to
-		// overflow during this iteration. Emit it now, in the same iteration that
-		// produced it and after the ordering gate was released, so no further
-		// event can be poured into the shared queue the alert is built from.
+		// overflow during this iteration. Run the overflow processors before releasing
+		// the ordering gate: they share state between buckets (blackhole), so the next
+		// bucket with the same key must not reach them first.
+		var ovflw *pipeline.Event
 		if l.pendingOverflow != nil {
-			l.overflow(l.pendingOverflow)
+			evt := l.buildOverflow(l.pendingOverflow)
+			ovflw = &evt
+		}
+
+		if l.Factory.orderEvent {
+			orderEvent[l.Mapkey].Done()
+		}
+
+		// Send only once the gate is released: with reprocess, the output routine
+		// feeds the pour routine, which would be waiting on the gate.
+		if ovflw != nil {
+			l.AllOut <- *ovflw
 			return
 		}
 	}
@@ -270,7 +272,8 @@ func Pour(l *Leaky, gate pourGate, msg pipeline.Event) {
 	}
 }
 
-func (l *Leaky) overflow(ofw *pipeline.Queue) {
+// buildOverflow marks the bucket as done and runs the overflow processors.
+func (l *Leaky) buildOverflow(ofw *pipeline.Queue) pipeline.Event {
 	l.markDone()
 	alert, err := NewAlert(l, ofw)
 	if err != nil {
@@ -292,7 +295,7 @@ func (l *Leaky) overflow(ofw *pipeline.Queue) {
 
 	metrics.BucketsOverflow.With(prometheus.Labels{"name": l.Factory.Spec.Name}).Inc()
 
-	l.AllOut <- pipeline.Event{Overflow: alert, Type: pipeline.OVFLW, MarshaledTime: string(mt)}
+	return pipeline.Event{Overflow: alert, Type: pipeline.OVFLW, MarshaledTime: string(mt)}
 }
 
 func (l *Leaky) markReady() {
