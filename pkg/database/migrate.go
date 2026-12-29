@@ -20,9 +20,9 @@ const (
 // when they start together. The losers fail, then plan again from the updated schema.
 // On MySQL the changes are applied one by one, so the pause lets the winner finish.
 func createSchema(ctx context.Context, schema *migrate.Schema, logger log.FieldLogger, attempts int, opts ...entschema.MigrateOption) error {
-	for attempt := 1; ; attempt++ {
+	for attempt := 1; attempt < attempts; attempt++ {
 		err := schema.Create(ctx, opts...)
-		if err == nil || ctx.Err() != nil || attempt >= attempts {
+		if err == nil || ctx.Err() != nil {
 			return err
 		}
 
@@ -34,6 +34,8 @@ func createSchema(ctx context.Context, schema *migrate.Schema, logger log.FieldL
 		case <-time.After(schemaCreatePause):
 		}
 	}
+
+	return schema.Create(ctx, opts...)
 }
 
 // dropLegacyIndex drops an index that is no longer part of the ent schema.
