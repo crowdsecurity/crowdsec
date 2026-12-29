@@ -412,14 +412,14 @@ func (c *Client) FlushAlerts(ctx context.Context, maxAge time.Duration, maxItems
 		// We then delete all the alerts with an id lower than this one
 		// We can do this because the id is auto-increment, and the database won't reuse the same id twice
 		lastID, err := c.Ent.Alert.Query().Order(ent.Desc(alert.FieldID)).Limit(1).IDs(ctx)
-		c.Log.Debugf("FlushAlerts (last alert): %v", lastID)
-
 		if err != nil {
 			c.Log.Errorf("FlushAlerts: could not get last alert: %s", err)
 			return fmt.Errorf("could not get last alert: %w", err)
 		}
 
 		if len(lastID) != 0 {
+			c.Log.Debugf("FlushAlerts (last alert): %d", lastID[0])
+
 			maxid := lastID[0] - maxItems
 
 			c.Log.Debugf("FlushAlerts (max id): %d", maxid)
