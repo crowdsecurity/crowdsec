@@ -15,6 +15,33 @@ import (
 	"github.com/crowdsecurity/crowdsec/pkg/csconfig"
 )
 
+// newMigrationTestClient creates a migrated SQLite database, and returns its config to connect again.
+func newMigrationTestClient(t *testing.T) (*Client, *csconfig.DatabaseCfg) {
+	t.Helper()
+
+	config := &csconfig.DatabaseCfg{Type: "sqlite", DbPath: filepath.Join(t.TempDir(), "test.db")}
+	c, err := NewClient(t.Context(), config, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, c.Close()) })
+
+	return c, config
+}
+
+// openMigrationTestDB opens the database without going through ent, so nothing is migrated.
+func openMigrationTestDB(t *testing.T, config *csconfig.DatabaseCfg) *sql.DB {
+	t.Helper()
+
+	typ, _, err := config.ConnectionDialect()
+	require.NoError(t, err)
+	dsn, err := config.ConnectionString()
+	require.NoError(t, err)
+	db, err := sql.Open(typ, dsn)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+
+	return db
+}
+
 func TestDecisionIndexMigration(t *testing.T) {
 	tests := []struct {
 		name               string
@@ -30,9 +57,7 @@ func TestDecisionIndexMigration(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
-			config := &csconfig.DatabaseCfg{Type: "sqlite", DbPath: filepath.Join(t.TempDir(), "test.db")}
-			c, err := NewClient(ctx, config, nil)
-			require.NoError(t, err)
+			c, config := newMigrationTestClient(t)
 			d, err := c.Ent.Decision.Create().
 				SetUntil(time.Now().UTC().Truncate(time.Second)).
 				SetScenario("test/index-migration").
@@ -45,13 +70,7 @@ func TestDecisionIndexMigration(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, c.Close())
 
-			typ, _, err := config.ConnectionDialect()
-			require.NoError(t, err)
-			dsn, err := config.ConnectionString()
-			require.NoError(t, err)
-			db, err := sql.Open(typ, dsn)
-			require.NoError(t, err)
-			t.Cleanup(func() { require.NoError(t, db.Close()) })
+			db := openMigrationTestDB(t, config)
 
 			for _, query := range []string{
 				"DROP INDEX " + tc.replacement,
@@ -91,20 +110,11 @@ func TestDecisionIndexMigration(t *testing.T) {
 // On MySQL, Diff() hides the indexes that support a foreign key. Do the same on SQLite.
 func TestDropLegacyIndexHiddenByDiff(t *testing.T) {
 	ctx := t.Context()
-	config := &csconfig.DatabaseCfg{Type: "sqlite", DbPath: filepath.Join(t.TempDir(), "test.db")}
-	c, err := NewClient(ctx, config, nil)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, c.Close()) })
+	c, config := newMigrationTestClient(t)
 
-	typ, _, err := config.ConnectionDialect()
-	require.NoError(t, err)
-	dsn, err := config.ConnectionString()
-	require.NoError(t, err)
-	db, err := sql.Open(typ, dsn)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	db := openMigrationTestDB(t, config)
 
-	_, err = db.ExecContext(ctx, "CREATE INDEX decision_alert_decisions ON decisions (alert_decisions)")
+	_, err := db.ExecContext(ctx, "CREATE INDEX decision_alert_decisions ON decisions (alert_decisions)")
 	require.NoError(t, err)
 
 	hide := entschema.WithDiffHook(func(next entschema.Differ) entschema.Differ {
@@ -130,20 +140,11 @@ func TestCreateSchemaRetry(t *testing.T) {
 	for _, attempts := range []int{1, 2} {
 		t.Run(fmt.Sprintf("%d attempts", attempts), func(t *testing.T) {
 			ctx := t.Context()
-			config := &csconfig.DatabaseCfg{Type: "sqlite", DbPath: filepath.Join(t.TempDir(), "test.db")}
-			c, err := NewClient(ctx, config, nil)
-			require.NoError(t, err)
-			t.Cleanup(func() { require.NoError(t, c.Close()) })
+			c, config := newMigrationTestClient(t)
 
-			typ, _, err := config.ConnectionDialect()
-			require.NoError(t, err)
-			dsn, err := config.ConnectionString()
-			require.NoError(t, err)
-			db, err := sql.Open(typ, dsn)
-			require.NoError(t, err)
-			t.Cleanup(func() { require.NoError(t, db.Close()) })
+			db := openMigrationTestDB(t, config)
 
-			_, err = db.ExecContext(ctx, "DROP INDEX decision_alert_decisions_origin")
+			_, err := db.ExecContext(ctx, "DROP INDEX decision_alert_decisions_origin")
 			require.NoError(t, err)
 
 			plans := 0
