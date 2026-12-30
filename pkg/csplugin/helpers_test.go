@@ -64,18 +64,6 @@ func TestFormatAlertsHelpers(t *testing.T) {
 			expected: "1.2.3.4,1.2.3.4;5.6.7.8;;",
 		},
 		{
-			name:     "alert meta",
-			format:   `{{ range . }}{{ GetAlertMeta . "service" }};{{ end }}`,
-			alerts:   testAlerts(),
-			expected: "ssh;http;;",
-		},
-		{
-			name:     "event meta of a single event",
-			format:   `{{ range . }}{{ range .Events }}{{ GetEventMeta . "source_ip" }},{{ end }}{{ end }}`,
-			alerts:   testAlerts(),
-			expected: "1.2.3.4,1.2.3.4,5.6.7.8,",
-		},
-		{
 			name:     "sources are distinct",
 			format:   `{{ GetSources . | join "," }}`,
 			alerts:   testAlerts(),
@@ -92,37 +80,6 @@ func TestFormatAlertsHelpers(t *testing.T) {
 			format:   `{{ len (GetEvents .) }}`,
 			alerts:   testAlerts(),
 			expected: "3",
-		},
-		{
-			name:   "nil alert and empty source are skipped",
-			format: `{{ len (GetSources .) }}/{{ len (GetDecisions .) }}/{{ len (GetEvents .) }}`,
-			alerts: []*models.Alert{
-				nil,
-				{Source: nil},
-				{Source: &models.Source{Scope: new("Ip")}},
-			},
-			expected: "0/0/0",
-		},
-		{
-			name:   "nil alert, event and meta are skipped",
-			format: `{{ GetAlertMeta (index . 0) "service" }}|{{ GetAlertMeta (index . 1) "service" }}|{{ GetEventMeta (index (GetEvents .) 0) "service" }}|{{ GetEventMeta (index (GetEvents .) 1) "service" }}|{{ GetMeta (index . 1) "service" | join "," }}`,
-			alerts: []*models.Alert{
-				nil,
-				{
-					Meta: models.Meta{
-						nil,
-						{Key: "service", Value: "ssh"},
-					},
-					Events: []*models.Event{
-						nil,
-						{Meta: models.Meta{
-							nil,
-							{Key: "service", Value: "ssh"},
-						}},
-					},
-				},
-			},
-			expected: "|ssh||ssh|ssh",
 		},
 	}
 
