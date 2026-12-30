@@ -18,6 +18,7 @@ Fixes #
 
 ## Checklist
 
+- [ ] I searched open PRs, and none addresses the same problem.
 - [ ] One concern only.
 - [ ] No break to LAPI/CAPI payloads, database schema, config keys, or `cscli -o json|raw` output.
 - [ ] A human has reviewed this diff line by line.
