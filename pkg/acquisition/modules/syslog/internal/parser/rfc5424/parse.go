@@ -367,8 +367,9 @@ func (r *RFC5424) Parse(message []byte) error {
 		return err
 	}
 
+	// MSG is optional: SYSLOG-MSG = HEADER SP STRUCTURED-DATA [SP MSG]
 	if r.position >= r.len {
-		return errors.New("EOL after SD")
+		return nil
 	}
 
 	err = r.parseMessage()
