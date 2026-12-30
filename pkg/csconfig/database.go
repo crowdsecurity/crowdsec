@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"entgo.io/ent/dialect"
@@ -196,26 +197,38 @@ func (d *DatabaseCfg) ConnectionString() (string, error) {
 		}
 		connString = fmt.Sprintf("%s?%s", connString, params.Encode())
 	case "postgres", "postgresql", "pgx":
+		host := d.Host
 		if d.isSocketConfig() {
-			connString = fmt.Sprintf("host=%s user=%s dbname=%s password=%s", d.DbPath, d.User, d.DbName, d.Password)
-		} else {
-			connString = fmt.Sprintf("host=%s port=%d user=%s dbname=%s password=%s", d.Host, d.Port, d.User, d.DbName, d.Password)
+			host = d.DbPath
 		}
 
+		connString = "host=" + pgQuote(host)
+		if !d.isSocketConfig() {
+			connString += fmt.Sprintf(" port=%d", d.Port)
+		}
+
+		connString += " user=" + pgQuote(d.User) + " dbname=" + pgQuote(d.DbName) + " password=" + pgQuote(d.Password)
+
 		if d.SSLMode != "" {
-			connString = fmt.Sprintf("%s sslmode=%s", connString, d.SSLMode)
+			connString += " sslmode=" + pgQuote(d.SSLMode)
 		}
 
 		if d.SSLCACert != "" {
-			connString = fmt.Sprintf("%s sslrootcert=%s", connString, d.SSLCACert)
+			connString += " sslrootcert=" + pgQuote(d.SSLCACert)
 		}
 
 		if d.SSLClientCert != "" && d.SSLClientKey != "" {
-			connString = fmt.Sprintf("%s sslcert=%s sslkey=%s", connString, d.SSLClientCert, d.SSLClientKey)
+			connString += " sslcert=" + pgQuote(d.SSLClientCert) + " sslkey=" + pgQuote(d.SSLClientKey)
 		}
 	}
 
 	return connString, nil
+}
+
+// pgQuote makes s a single keyword/value connection string value, so that
+// backslashes, quotes, spaces and empty strings are passed through verbatim.
+func pgQuote(s string) string {
+	return "'" + strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(s) + "'"
 }
 
 func (d *DatabaseCfg) ConnectionDialect() (string, string, error) {

@@ -7,14 +7,17 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	log "github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	tomb "gopkg.in/tomb.v2"
 
 	"github.com/crowdsecurity/go-cs-lib/cstest"
@@ -436,4 +439,134 @@ func (l *LogValue) MarshalJSON() ([]byte, error) {
 	}
 
 	return []byte(fmt.Sprintf(`["%d",%s]`, l.Time.UnixNano(), string(line))), nil
+}
+
+func TestAcquisitionStripsTrailingNewline(t *testing.T) {
+	// Loki entries may keep a trailing line terminator (e.g. via Grafana Alloy's
+	// loki.source.kubernetes); the datasource must strip at most one trailing \n or \r\n.
+	tests := []struct {
+		name string
+		line string
+		want string
+	}{
+		{
+			name: "no trailing newline",
+			line: "line 1",
+			want: "line 1",
+		},
+		{
+			name: "trailing LF",
+			line: "line 1\n",
+			want: "line 1",
+		},
+		{
+			name: "trailing CRLF",
+			line: "line 1\r\n",
+			want: "line 1",
+		},
+		{
+			name: "multiple trailing LFs drops only one",
+			line: "line 1\n\n",
+			want: "line 1\n",
+		},
+		{
+			name: "internal newline and trailing space preserved",
+			line: "line 1\nline 2 \n",
+			want: "line 1\nline 2 ",
+		},
+	}
+
+	ts := time.Now().Add(-time.Second)
+
+	newServer := func(t *testing.T, line string) *httptest.Server {
+		t.Helper()
+
+		var served atomic.Bool
+
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/loki/api/v1/query_range" {
+				http.NotFound(w, r)
+				return
+			}
+
+			var result []LogStream
+			if served.CompareAndSwap(false, true) {
+				result = []LogStream{
+					{
+						Stream: map[string]string{"job": "traefik"},
+						Values: []LogValue{{Time: ts, Line: line}},
+					},
+				}
+			}
+
+			resp := struct {
+				Status string `json:"status"`
+				Data   struct {
+					ResultType string      `json:"resultType"`
+					Result     []LogStream `json:"result"`
+				} `json:"data"`
+			}{
+				Status: "success",
+			}
+			resp.Data.ResultType = "streams"
+			resp.Data.Result = result
+
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(resp)
+		}))
+	}
+
+	for _, tc := range tests {
+		t.Run("oneshot/"+tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			srv := newServer(t, tc.line)
+			defer srv.Close()
+
+			cfg := fmt.Sprintf("mode: cat\nsource: loki\nurl: %s\nquery: '{job=\"traefik\"}'\nno_ready_check: true\nsince: 1h\n", srv.URL)
+			lokiSource := loki.Source{}
+			err := lokiSource.Configure(ctx, []byte(cfg), log.New().WithField("type", loki.ModuleName), metrics.AcquisitionMetricsLevelNone)
+			require.NoError(t, err)
+
+			out := make(chan pipeline.Event, 10)
+			lokiTomb := tomb.Tomb{}
+
+			err = lokiSource.OneShotAcquisition(ctx, out, &lokiTomb)
+			require.NoError(t, err)
+
+			require.Len(t, out, 1)
+			evt := <-out
+			require.Equal(t, tc.want, evt.Line.Raw)
+		})
+
+		t.Run("streaming/"+tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			srv := newServer(t, tc.line)
+			defer srv.Close()
+
+			cfg := fmt.Sprintf("mode: tail\nsource: loki\nurl: %s\nquery: '{job=\"traefik\"}'\nno_ready_check: true\n", srv.URL)
+			lokiSource := loki.Source{}
+			err := lokiSource.Configure(ctx, []byte(cfg), log.New().WithField("type", loki.ModuleName), metrics.AcquisitionMetricsLevelNone)
+			require.NoError(t, err)
+
+			out := make(chan pipeline.Event, 10)
+			lokiTomb := tomb.Tomb{}
+
+			err = lokiSource.StreamingAcquisition(ctx, out, &lokiTomb)
+			require.NoError(t, err)
+
+			var evt pipeline.Event
+			select {
+			case evt = <-out:
+			case <-time.After(5 * time.Second):
+				lokiTomb.Kill(nil)
+				t.Fatal("timed out waiting for event from StreamingAcquisition")
+			}
+
+			lokiTomb.Kill(nil)
+			if err := lokiTomb.Wait(); err != nil {
+				require.ErrorIs(t, err, context.Canceled)
+			}
+			require.Equal(t, tc.want, evt.Line.Raw)
+		})
+	}
 }

@@ -5,6 +5,19 @@ For anyone opening a pull request against crowdsec: human, or LLM.
 
 PRs that ignore the rules below are unlikely to be reviewed.
 
+## Check for an existing PR first
+
+Before starting work, and again right before opening the PR, you **must** check that no open PR
+already addresses the same problem. Search by issue number and by keywords, not just by title:
+
+```
+gh pr list --repo crowdsecurity/crowdsec --state open --search "<issue number>"
+gh pr list --repo crowdsecurity/crowdsec --state open --search "<keywords>"
+```
+
+If there is one, **do not open another**, even if your approach is different or you think it's
+better. Review or comment on the existing PR instead. Duplicates will be closed without review.
+
 ## Keep the change small
 
 - One concern per PR. A bug fix and a refactor are two PRs.
@@ -20,7 +33,12 @@ Before you open the PR, a human must have:
 - read the diff line by line, and
 - run the change, or supervised and independently verified the testing an agent did.
 
-Say which, in the PR body.
+"Testing" does not mean only running the unit or functional tests. It means exercising the change
+in a running crowdsec instance, with actual data. It's easy to write tests that always pass;
+running it for real will often show whether the change works. See
+[Running it for real](#running-it-for-real).
+
+Say which, in the PR body, with what you ran and what you saw.
 
 ### Automated checks
 

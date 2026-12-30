@@ -43,12 +43,21 @@ const (
 	// dropped the excess and rules would not see it. Detected during WAF evaluation, after
 	// pre_eval: it is never in ProtocolErrors, allow it unconditionally or on other criteria.
 	ProtocolErrorTooManyArgs ProtocolErrorKind = "too_many_args"
+	// ProtocolErrorJSONTooComplex: the JSON body nests too deep or flattens to too many bytes, so
+	// coraza stopped reading it and rules would not see the rest. Detected like too_many_args.
+	ProtocolErrorJSONTooComplex ProtocolErrorKind = "json_too_complex"
+	// ProtocolErrorInvalidMultipart: coraza set MULTIPART_STRICT_ERROR. It stops reading the body at
+	// a malformed or cut-off part, so rules would not see the parts after it. Detected like
+	// too_many_args.
+	ProtocolErrorInvalidMultipart ProtocolErrorKind = "invalid_multipart"
 )
 
 // protocolErrorKinds lists every kind, keyed by the constant name pre_eval hooks use for it.
 var protocolErrorKinds = map[string]ProtocolErrorKind{
-	"ProtocolErrorMalformedURI": ProtocolErrorMalformedURI,
-	"ProtocolErrorTooManyArgs":  ProtocolErrorTooManyArgs,
+	"ProtocolErrorMalformedURI":     ProtocolErrorMalformedURI,
+	"ProtocolErrorTooManyArgs":      ProtocolErrorTooManyArgs,
+	"ProtocolErrorJSONTooComplex":   ProtocolErrorJSONTooComplex,
+	"ProtocolErrorInvalidMultipart": ProtocolErrorInvalidMultipart,
 }
 
 func (k ProtocolErrorKind) valid() bool {
