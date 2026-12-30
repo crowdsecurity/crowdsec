@@ -2,7 +2,7 @@ package s3acquisition
 
 import (
 	"context"
-	s3Manager "github.com/aws/aws-sdk-go-v2/feature/s3/manager"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
 	log "github.com/sirupsen/logrus"
 	"gopkg.in/tomb.v2"
@@ -12,8 +12,8 @@ import (
 )
 
 type S3API interface {
-	s3Manager.ListObjectsV2APIClient
-	s3Manager.DownloadAPIClient
+	s3.ListObjectsV2APIClient
+	GetObject(ctx context.Context, params *s3.GetObjectInput, optFns ...func(*s3.Options)) (*s3.GetObjectOutput, error)
 }
 
 type SQSAPI interface {
