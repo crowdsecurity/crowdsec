@@ -108,6 +108,12 @@ func randomDuration(d time.Duration, delta time.Duration) time.Duration {
 	return ret
 }
 
+// blocklistRefreshMargin is the remaining lifetime under which a blocklist decision is
+// refreshed on update and ShouldForcePullBlocklist requests a full pull.
+func (a *apic) blocklistRefreshMargin() time.Duration {
+	return a.pullInterval + 15*time.Minute
+}
+
 func (a *apic) FetchScenariosListFromDB(ctx context.Context) ([]string, error) {
 	scenarios := make([]string, 0)
 
@@ -239,6 +245,8 @@ func NewAPIC(ctx context.Context, config *csconfig.OnlineApiClientCfg, dbClient 
 		pullCommunity:             *config.PullConfig.Community,
 		shareSignals:              *config.Sharing,
 	}
+
+	dbClient.BlocklistRefreshMargin = ret.blocklistRefreshMargin()
 
 	apiURL, err := url.Parse(config.Credentials.URL)
 	if err != nil {
@@ -1034,23 +1042,11 @@ func (a *apic) SaveAlerts(ctx context.Context, alertsFromCapi []*models.Alert, a
 }
 
 func (a *apic) ShouldForcePullBlocklist(ctx context.Context, blocklist *modelscapi.BlocklistLink) (bool, error) {
-	// we should force pull if the blocklist decisions are about to expire or there's no decision in the db
-	alertQuery := a.dbClient.Ent.Alert.Query()
-	alertQuery.Where(alert.SourceScopeEQ(fmt.Sprintf("%s:%s", types.ListOrigin, *blocklist.Name)))
-	alertQuery.Order(ent.Desc(alert.FieldCreatedAt))
-
-	alertInstance, err := alertQuery.First(ctx)
-	if err != nil {
-		if ent.IsNotFound(err) {
-			log.Debugf("no alert found for %s, force refresh", *blocklist.Name)
-			return true, nil
-		}
-
-		return false, fmt.Errorf("while getting alert: %w", err)
-	}
-
+	// Partial updates leave unchanged decisions under older alerts, so the earliest expiry
+	// must be looked up across all alerts of the blocklist, not just the latest one.
 	decisionQuery := a.dbClient.Ent.Decision.Query()
-	decisionQuery.Where(decision.HasOwnerWith(alert.IDEQ(alertInstance.ID)))
+	decisionQuery.Where(decision.HasOwnerWith(alert.SourceScopeEQ(fmt.Sprintf("%s:%s", types.ListOrigin, *blocklist.Name))))
+	decisionQuery.Order(ent.Asc(decision.FieldUntil))
 
 	firstDecision, err := decisionQuery.First(ctx)
 	if err != nil {
@@ -1062,7 +1058,7 @@ func (a *apic) ShouldForcePullBlocklist(ctx context.Context, blocklist *modelsca
 		return false, fmt.Errorf("while getting decision: %w", err)
 	}
 
-	if firstDecision == nil || firstDecision.Until == nil || firstDecision.Until.Sub(time.Now().UTC()) < (a.pullInterval+15*time.Minute) {
+	if firstDecision == nil || firstDecision.Until == nil || firstDecision.Until.Sub(time.Now().UTC()) < a.blocklistRefreshMargin() {
 		log.Debugf("at least one decision found for %s, expire soon, force refresh", *blocklist.Name)
 		return true, nil
 	}
