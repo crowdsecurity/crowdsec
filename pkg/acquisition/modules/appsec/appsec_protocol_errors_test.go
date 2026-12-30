@@ -1,6 +1,7 @@
 package appsecacquisition
 
 import (
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -225,6 +226,26 @@ func TestAppsecProtocolErrorTooManyArgs(t *testing.T) {
 			},
 		},
 		{
+			name:                "default limit allows ordinary JSON webhooks",
+			expected_load_ok:    true,
+			inband_native_rules: jsonBodyProcessor,
+			// Larger than the 3449 leaves of the biggest webhook delivered in #4916.
+			input_request: jsonRequest(jsonObject(3500)),
+			output_asserts: func(events []pipeline.Event, responses []appsec.AppsecTempResponse, _ appsec.BodyResponse, _ int) {
+				requirePassed(t, events, responses)
+			},
+		},
+		{
+			name:                "JSON body over the default limit is dropped",
+			expected_load_ok:    true,
+			inband_native_rules: jsonBodyProcessor,
+			input_request:       jsonRequest(jsonObject(appsec.DefaultArgumentsLimit + 1)),
+			output_asserts: func(events []pipeline.Event, responses []appsec.AppsecTempResponse, _ appsec.BodyResponse, statusCode int) {
+				requireTooManyArgsDropped(t, events, responses)
+				require.Equal(t, http.StatusForbidden, statusCode)
+			},
+		},
+		{
 			name:                "args at the limit pass",
 			expected_load_ok:    true,
 			inband_native_rules: argsLimit,
@@ -315,6 +336,20 @@ func jsonRequest(body string) appsec.ParsedRequest {
 		Body:        []byte(body),
 		HTTPRequest: &http.Request{Host: "example.com"},
 	}
+}
+
+// jsonObject builds a flat JSON object with one argument per leaf.
+func jsonObject(leaves int) string {
+	var b strings.Builder
+	b.WriteByte('{')
+	for i := range leaves {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		fmt.Fprintf(&b, `"k%d":%d`, i, i)
+	}
+	b.WriteByte('}')
+	return b.String()
 }
 
 func nestedArrays(depth int) string {

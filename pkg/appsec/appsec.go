@@ -121,6 +121,11 @@ const (
 
 	// DefaultMaxBodySize is the default maximum body size (10MB).
 	DefaultMaxBodySize = int64(10 * 1024 * 1024)
+
+	// DefaultArgumentsLimit is the default SecArgumentsLimit. Coraza counts every JSON leaf as an
+	// argument, so its own default of 1000 rejects ordinary webhooks. 25000 covers a ~1MiB JSON
+	// document (and the 3449-leaf webhook from #4916) while still bounding padding.
+	DefaultArgumentsLimit = 25000
 )
 
 type phase int
@@ -498,7 +503,9 @@ type AppsecRuntimeConfig struct {
 	DataDir          string
 	// BodySettings controls how oversized request bodies are handled. Settable via on_load hooks.
 	BodySettings BodySettings
-	// ArgumentsLimit, when set, is appended to both engines as SecArgumentsLimit. Settable via on_load hooks.
+	// ArgumentsLimit, when set, is appended to both engines as SecArgumentsLimit and wins over
+	// the rules. When unset, DefaultArgumentsLimit applies unless the rules set their own limit.
+	// Settable via on_load hooks.
 	ArgumentsLimit int
 
 	// A pointer, so runners working on a copy of the runtime share budgets.

@@ -88,6 +88,9 @@ func (r *AppsecRunner) newEngine(datadir string, band string, collections []apps
 	if limit := r.AppsecRuntime.ArgumentsLimit; limit > 0 {
 		// Last, so it wins over any SecArgumentsLimit from the rules.
 		rules += fmt.Sprintf("\nSecArgumentsLimit %d", limit)
+	} else {
+		// Default first, so a SecArgumentsLimit from the rules still takes precedence.
+		rules = fmt.Sprintf("SecArgumentsLimit %d\n%s", appsec.DefaultArgumentsLimit, rules)
 	}
 
 	cfg := coraza.NewWAFConfig().WithDirectives(rules).WithRootFS(os.DirFS(datadir)).WithDebugLogger(appsec.NewCrzLogger(logger))
