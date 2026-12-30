@@ -73,9 +73,9 @@ func wlMetricsToTable(t table.Writer, stats map[string]map[string]map[string]int
 
 				switch action {
 				case "whitelisted":
-					row[3] = strconv.Itoa(value)
+					row[3] = formatNumber(int64(value), !noUnit)
 				case "hits":
-					row[2] = strconv.Itoa(value)
+					row[2] = formatNumber(int64(value), !noUnit)
 				default:
 					log.Debugf("unexpected counter '%s' for whitelists = %d", action, value)
 				}

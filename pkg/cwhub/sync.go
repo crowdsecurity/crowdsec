@@ -170,8 +170,9 @@ func sortedVersions(raw []string) ([]string, error) {
 }
 
 func newLocalItem(h *Hub, path string, spec *itemSpec) (*Item, error) {
-	type localItemName struct {
-		Name string `yaml:"name"`
+	type localItemHeader struct {
+		Name        string `yaml:"name"`
+		Description string `yaml:"description"`
 	}
 
 	_, fileName := filepath.Split(path)
@@ -189,22 +190,22 @@ func newLocalItem(h *Hub, path string, spec *itemSpec) (*Item, error) {
 		},
 	}
 
-	// try to read the name from the file
-	itemName := localItemName{}
+	header := localItemHeader{}
 
 	itemContent, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read %s: %w", path, err)
 	}
 
-	err = yaml.Unmarshal(itemContent, &itemName)
+	err = yaml.Unmarshal(itemContent, &header)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse %s: %w", path, err)
 	}
 
-	if itemName.Name != "" {
-		item.Name = itemName.Name
+	if header.Name != "" {
+		item.Name = header.Name
 	}
+	item.Description = header.Description
 
 	return item, nil
 }
