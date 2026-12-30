@@ -44,7 +44,7 @@ type Config struct {
 
 	FailMaxDuration time.Duration
 
-	DelayFor int
+	DelayFor time.Duration
 	Limit    int
 }
 
@@ -184,7 +184,7 @@ func (lc *LokiClient) queryRange(ctx context.Context, uri string, c chan *LokiQu
 				}
 			}
 
-			uri, err = updateURI(uri, lq, infinite, lc.delay())
+			uri, err = updateURI(uri, lq, infinite, lc.config.DelayFor)
 			if err != nil {
 				return fmt.Errorf("querying range: %w", err)
 			}
@@ -256,7 +256,7 @@ func (lc *LokiClient) Tail(ctx context.Context) (chan *LokiResponse, error) {
 		"limit":     strconv.Itoa(lc.config.Limit),
 		"start":     strconv.FormatInt(time.Now().Add(-lc.config.Since).UnixNano(), 10),
 		"query":     lc.config.Query,
-		"delay_for": strconv.Itoa(lc.config.DelayFor),
+		"delay_for": strconv.Itoa(int(lc.config.DelayFor / time.Second)),
 	})
 
 	lc.Logger.Debugf("Since: %s (%s)", lc.config.Since, time.Now().Add(-lc.config.Since))
@@ -301,16 +301,12 @@ func (lc *LokiClient) Tail(ctx context.Context) (chan *LokiResponse, error) {
 	return responseChan, nil
 }
 
-// delay keeps a continuous query_range behind real time: all streams share one cursor, so a line that
-// reaches Loki after a newer line of another stream was read would be skipped.
-func (lc *LokiClient) delay() time.Duration {
-	return time.Duration(lc.config.DelayFor) * time.Second
-}
-
 func (lc *LokiClient) QueryRange(ctx context.Context, infinite bool) chan *LokiQueryRangeResponse {
 	end := time.Now()
 	if infinite {
-		end = end.Add(-lc.delay())
+		// Stay behind real time: all streams share one cursor, so a line that reaches Loki after
+		// a newer line of another stream was read would be skipped.
+		end = end.Add(-lc.config.DelayFor)
 	}
 
 	url := lc.getURLFor("loki/api/v1/query_range", map[string]string{
