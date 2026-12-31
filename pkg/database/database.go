@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"sync"
+	"time"
 
 	entsql "entgo.io/ent/dialect/sql"
 	log "github.com/sirupsen/logrus"
@@ -16,6 +17,10 @@ import (
 	"github.com/crowdsecurity/crowdsec/pkg/logging"
 )
 
+// DefaultBlocklistRefreshMargin covers one default blocklist pull interval (2h) plus the
+// 15m safety margin ShouldForcePullBlocklist uses.
+const DefaultBlocklistRefreshMargin = 2*time.Hour + 15*time.Minute
+
 type Client struct {
 	Ent     *ent.Client
 	Log     logging.ExtLogger
@@ -24,6 +29,9 @@ type Client struct {
 	// imports hold the read lock; the flush job takes it exclusively.
 	flushGuard       sync.RWMutex
 	decisionBulkSize int
+	// BlocklistRefreshMargin is the minimum lifetime left for an existing blocklist decision
+	// to be kept by UpdateCommunityBlocklist instead of being refreshed.
+	BlocklistRefreshMargin time.Duration
 }
 
 // PauseFlush pauses the alert flush job until the returned function is called.
@@ -132,11 +140,12 @@ func NewClient(ctx context.Context, config *csconfig.DatabaseCfg, logger *log.En
 	}
 
 	return &Client{
-		Ent:              client,
-		Log:              logger,
-		Type:             config.Type,
-		WalMode:          config.UseWal,
-		decisionBulkSize: config.DecisionBulkSize,
+		Ent:                    client,
+		Log:                    logger,
+		Type:                   config.Type,
+		WalMode:                config.UseWal,
+		decisionBulkSize:       config.DecisionBulkSize,
+		BlocklistRefreshMargin: DefaultBlocklistRefreshMargin,
 	}, nil
 }
 

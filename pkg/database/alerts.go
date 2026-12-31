@@ -189,10 +189,18 @@ func (c *Client) CreateOrUpdateAlert(ctx context.Context, machineID string, aler
 	return "", nil
 }
 
-// UpdateCommunityBlocklist is called to update either the community blocklist (or other lists the user subscribed to)
-// it takes care of creating the new alert with the associated decisions, and it will as well deleted the "older" overlapping decisions:
-// 1st pull, you get decisions [1,2,3]. it inserts [1,2,3]
-// 2nd pull, you get decisions [1,2,3,4]. it inserts [1,2,3,4] and will try to delete [1,2,3,4] with a different alert ID and same origin
+// blocklistDecisionKey identifies a blocklist decision across pulls.
+type blocklistDecisionKey struct {
+	origin       string
+	scope        string
+	value        string
+	decisionType string
+}
+
+// UpdateCommunityBlocklist is called to update either the community blocklist (or other lists the user subscribed to).
+// It creates a new alert and only inserts the decisions that are not already present for the same blocklist with the
+// same origin, scope, value and type and enough lifetime left. Existing decisions for the same origin and value are
+// deleted when their replacement is inserted; decisions that disappeared from the list expire on their own.
 func (c *Client) UpdateCommunityBlocklist(ctx context.Context, alertItem *models.Alert) (int, int, int, error) {
 	if alertItem == nil {
 		return 0, 0, 0, errors.New("nil alert")
@@ -272,8 +280,36 @@ func (c *Client) UpdateCommunityBlocklist(ctx context.Context, alertItem *models
 	deleted := 0
 	inserted := 0
 
-	decisionBuilders := make([]*ent.DecisionCreate, 0, len(alertItem.Decisions))
-	valueList := make([]string, 0, len(alertItem.Decisions))
+	refreshMargin := c.BlocklistRefreshMargin
+	if refreshMargin <= 0 {
+		refreshMargin = DefaultBlocklistRefreshMargin
+	}
+
+	// Decisions of this blocklist that can be left untouched.
+	existingDecisions, err := txClient.Decision.Query().
+		Where(decision.And(
+			decision.OriginEQ(decOrigin),
+			decision.HasOwnerWith(alert.SourceScopeEQ(*alertItem.Source.Scope)),
+		)).
+		All(ctx)
+	if err != nil {
+		return 0, 0, 0, rollbackOnError(txClient, err, "querying existing community blocklist decisions")
+	}
+
+	keep := make(map[blocklistDecisionKey]struct{}, len(existingDecisions))
+	for _, d := range existingDecisions {
+		if d.Until != nil && d.Until.Sub(ts) > refreshMargin {
+			keep[blocklistDecisionKey{origin: d.Origin, scope: d.Scope, value: d.Value, decisionType: d.Type}] = struct{}{}
+		}
+	}
+
+	type pendingDecision struct {
+		builder *ent.DecisionCreate
+		key     blocklistDecisionKey
+		value   string
+	}
+
+	pending := make([]pendingDecision, 0, len(alertItem.Decisions))
 
 	for _, decisionItem := range alertItem.Decisions {
 		if decisionItem.Duration == nil {
@@ -317,15 +353,45 @@ func (c *Client) UpdateCommunityBlocklist(ctx context.Context, alertItem *models
 			SetSimulated(*alertItem.Simulated).
 			SetOwner(alertRef)
 
-		decisionBuilders = append(decisionBuilders, decisionBuilder)
-
-		// for bulk delete of duplicate decisions
 		if decisionItem.Value == nil {
 			log.Warning("nil value in community decision")
 			continue
 		}
 
-		valueList = append(valueList, *decisionItem.Value)
+		pending = append(pending, pendingDecision{
+			builder: decisionBuilder,
+			key: blocklistDecisionKey{
+				origin:       *decisionItem.Origin,
+				scope:        *decisionItem.Scope,
+				value:        *decisionItem.Value,
+				decisionType: *decisionItem.Type,
+			},
+			value: *decisionItem.Value,
+		})
+	}
+
+	// Old decisions are deleted by origin and value, so all incoming decisions sharing a
+	// value that needs refreshing are inserted together.
+	refreshValues := make(map[string]struct{})
+	for _, d := range pending {
+		if _, ok := keep[d.key]; !ok {
+			refreshValues[d.value] = struct{}{}
+		}
+	}
+
+	decisionBuilders := make([]*ent.DecisionCreate, 0, len(pending))
+	valueList := make([]string, 0, len(refreshValues))
+
+	for v := range refreshValues {
+		valueList = append(valueList, v)
+	}
+
+	for _, d := range pending {
+		if _, ok := refreshValues[d.value]; !ok {
+			continue
+		}
+
+		decisionBuilders = append(decisionBuilders, d.builder)
 	}
 
 	// Delete older decisions from capi
