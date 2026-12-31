@@ -38,7 +38,7 @@ func (s *Source) getXMLEvents(config *winlog.SubscribeConfig, publisherCache map
 	if errors.Is(err, windows.ERROR_NO_MORE_ITEMS) {
 		return nil, err
 	} else if err != nil {
-		return nil, fmt.Errorf("wevtapi.EvtNext failed: %v", err)
+		return nil, fmt.Errorf("wevtapi.EvtNext failed: %w", err)
 	}
 
 	// Event handles must be closed after they are returned by EvtNext whether or not we use them.
@@ -89,9 +89,16 @@ func (s *Source) getEvents(out chan pipeline.Event, t *tomb.Tomb) error {
 			}
 			if status == windows.WAIT_OBJECT_0 {
 				renderedEvents, err := s.getXMLEvents(s.evtConfig, publisherCache, subscription, 500)
-				if errors.Is(err, windows.ERROR_NO_MORE_ITEMS) {
-					windows.ResetEvent(s.evtConfig.SignalEvent)
-				} else if err != nil {
+				// ERROR_INVALID_OPERATION means still nothing since the last empty read.
+				if errors.Is(err, windows.ERROR_NO_MORE_ITEMS) || errors.Is(err, windows.ERROR_INVALID_OPERATION) {
+					s.logger.Trace("no more events")
+					continue
+				}
+				// Windows signals again only after an empty read: keep reading until there is one.
+				if setErr := windows.SetEvent(s.evtConfig.SignalEvent); setErr != nil {
+					return fmt.Errorf("SetEvent failed: %w", setErr)
+				}
+				if err != nil {
 					s.logger.Errorf("getXMLEvents failed: %v", err)
 					continue
 				}
