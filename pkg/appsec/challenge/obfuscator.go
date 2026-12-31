@@ -11,6 +11,7 @@ import (
 	"context"
 	crand "crypto/rand"
 	_ "embed"
+	"errors"
 	"fmt"
 
 	"github.com/tetratelabs/wazero"
@@ -24,6 +25,21 @@ var obfuscatorWasmGz []byte
 // concurrent module instantiations from the same compiled module, which is
 // what makes the dynamic-module singleflight pattern work.
 func (c *ChallengeRuntime) ObfuscateJS(ctx context.Context, inputJS string) (string, error) {
+	c.wasmMu.RLock()
+	if c.closed {
+		c.wasmMu.RUnlock()
+		return "", errors.New("challenge runtime is closed")
+	}
+	if c.closeCh != nil {
+		select {
+		case <-c.closeCh:
+			c.wasmMu.RUnlock()
+			return "", context.Canceled
+		default:
+		}
+	}
+	defer c.wasmMu.RUnlock()
+
 	stdin := bytes.NewReader([]byte(inputJS))
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
