@@ -63,6 +63,8 @@ func GarbageCollectBuckets(deadline time.Time, bucketStore *BucketStore) {
 	}
 }
 
+const pourWarnThreshold = 100 * time.Millisecond
+
 func PourItemToBucket(
 	ctx context.Context,
 	bucket *Leaky,
@@ -71,8 +73,7 @@ func PourItemToBucket(
 	parsed *pipeline.Event,
 	collector *PourCollector,
 ) error {
-	var buckey = bucket.Mapkey
-	var err error
+	buckey := bucket.Mapkey
 
 	// Make a copy of the various maps for this bucket
 	// Otherwise, we could risk reading and writing to the same map concurrently
@@ -81,34 +82,50 @@ func PourItemToBucket(
 	parsed = &localEvt
 
 	sigclosed := 0
-	failed_sent := 0
-	attempts := 0
-	start := time.Now().UTC()
+	start := time.Now()
+	var warnTimer *time.Timer
+	var warnCh <-chan time.Time
+	warned := false
+	defer func() {
+		if warnTimer != nil {
+			warnTimer.Stop()
+		}
+	}()
+
+	recordPour := func() {
+		if collector != nil {
+			evt := deepcopy.Copy(*parsed).(pipeline.Event)
+			collector.Add(bucket.Factory.Spec.Name, evt)
+		}
+		holder.logger.Debugf("bucket '%s' is poured", holder.Spec.Name)
+	}
+
+	reloadBucket := func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		bucketStore.Delete(buckey)
+		sigclosed++
+		var err error
+		bucket, err = LoadOrStoreBucketFromHolder(ctx, buckey, bucketStore, holder, parsed.ExpectMode)
+		return err
+	}
+
+	warnStuck := func() {
+		holder.logger.Warningf("stuck for %s sending event to %s (sigclosed:%d)", time.Since(start), buckey, sigclosed)
+		warned = true
+		warnCh = nil
+	}
 
 	for {
-		attempts += 1
-		/* Warn the user if we used more than a 100 ms to pour an event, it's at least an half lock*/
-		if attempts%100000 == 0 && start.Add(100*time.Millisecond).Before(time.Now().UTC()) {
-			holder.logger.Warningf("stuck for %s sending event to %s (sigclosed:%d failed_sent:%d attempts:%d)", time.Since(start),
-				buckey, sigclosed, failed_sent, attempts)
-		}
-
-		/* check if leak routine is up */
 		select {
 		case <-bucket.done:
-			// the bucket was found and dead, get a new one and continue
 			bucket.logger.Tracef("Bucket %s found dead, cleanup the body", buckey)
-			bucketStore.Delete(buckey)
-			sigclosed += 1
-			bucket, err = LoadOrStoreBucketFromHolder(ctx, buckey, bucketStore, holder, parsed.ExpectMode)
-			if err != nil {
+			if err := reloadBucket(); err != nil {
 				return err
 			}
 			continue
-			// holder.logger.Tracef("Signal exists, try to pour :)")
 		default:
-			// nothing to read, but not closed, try to pour
-			// holder.logger.Tracef("Signal exists but empty, try to pour :)")
 		}
 
 		// let's see if this time-bucket should have expired
@@ -120,38 +137,50 @@ func PourItemToBucket(
 
 			if !firstTs.IsZero() {
 				var d time.Time
-				err = d.UnmarshalText([]byte(parsed.MarshaledTime))
-				if err != nil {
+				if err := d.UnmarshalText([]byte(parsed.MarshaledTime)); err != nil {
 					holder.logger.Warningf("Failed to parse event time (%s) : %v", parsed.MarshaledTime, err)
 				}
 				if d.After(lastTs.Add(bucket.Duration)) {
 					bucket.logger.Tracef("bucket is expired (curr event: %s, bucket deadline: %s), kill", d, lastTs.Add(bucket.Duration))
-					bucketStore.Delete(buckey)
-					// not sure about this, should we create a new one ?
-					sigclosed += 1
-					bucket, err = LoadOrStoreBucketFromHolder(ctx, buckey, bucketStore, holder, parsed.ExpectMode)
-					if err != nil {
+					if err := reloadBucket(); err != nil {
 						return err
 					}
 					continue
 				}
 			}
 		}
-		// the bucket seems to be up & running
+
+		// Fast path avoids allocating a timer when the bucket is ready.
 		select {
 		case bucket.In <- parsed:
-			// holder.logger.Tracef("Successfully sent !")
-			if collector != nil {
-				evt := deepcopy.Copy(*parsed).(pipeline.Event)
-				collector.Add(bucket.Factory.Spec.Name, evt)
-			}
-			holder.logger.Debugf("bucket '%s' is poured", holder.Spec.Name)
+			recordPour()
 			return nil
 		default:
-			failed_sent += 1
-			// holder.logger.Tracef("Failed to send, try again")
-			continue
+		}
 
+		if !warned && warnTimer == nil {
+			remaining := pourWarnThreshold - time.Since(start)
+			if remaining <= 0 {
+				warnStuck()
+			} else {
+				warnTimer = time.NewTimer(remaining)
+				warnCh = warnTimer.C
+			}
+		}
+
+		select {
+		case bucket.In <- parsed:
+			recordPour()
+			return nil
+		case <-bucket.done:
+			bucket.logger.Tracef("Bucket %s found dead, cleanup the body", buckey)
+			if err := reloadBucket(); err != nil {
+				return err
+			}
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-warnCh:
+			warnStuck()
 		}
 	}
 }
@@ -284,13 +313,15 @@ func PourItemToHolders(
 		}
 
 		err = PourItemToBucket(ctx, bucket, &holders[idx], buckets, &parsed, collector)
+		if err != nil {
+			if bucket.Factory.orderEvent {
+				orderEvent[buckey].Done()
+			}
+			return false, fmt.Errorf("failed to pour bucket: %w", err)
+		}
 
 		if bucket.Factory.orderEvent {
 			orderEvent[buckey].Wait()
-		}
-
-		if err != nil {
-			return false, fmt.Errorf("failed to pour bucket: %w", err)
 		}
 		poured = true
 	}
