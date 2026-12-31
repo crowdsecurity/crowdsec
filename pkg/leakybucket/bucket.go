@@ -167,7 +167,7 @@ func (l *Leaky) LeakRoutine(ctx context.Context, gate pourGate) {
 				// if &msg == nil we stop processing
 				if msg == nil {
 					if l.Factory.orderEvent {
-						orderEvent[l.Mapkey].Done()
+						getPourOrder(l.Mapkey).pending.Done()
 					}
 					goto End
 				}
@@ -183,7 +183,7 @@ func (l *Leaky) LeakRoutine(ctx context.Context, gate pourGate) {
 				msg = processor.AfterBucketPour(l.Factory, *msg, l)
 				if msg == nil {
 					if l.Factory.orderEvent {
-						orderEvent[l.Mapkey].Done()
+						getPourOrder(l.Mapkey).pending.Done()
 					}
 					goto End
 				}
@@ -205,7 +205,7 @@ func (l *Leaky) LeakRoutine(ctx context.Context, gate pourGate) {
 			firstEvent = false
 			// we overflowed
 			if l.Factory.orderEvent {
-				orderEvent[l.Mapkey].Done()
+				getPourOrder(l.Mapkey).pending.Done()
 			}
 		// suiciiiide
 		case <-l.Suicide:

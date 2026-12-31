@@ -207,7 +207,18 @@ func LoadOrStoreBucketFromHolder(
 	return leaky, nil
 }
 
-var orderEvent map[string]*sync.WaitGroup
+// pourOrder lets one event at a time reach the buckets of a partition key.
+type pourOrder struct {
+	mu      sync.Mutex     // held by the pourer until its event is processed
+	pending sync.WaitGroup // released by the bucket
+}
+
+var orderEvent sync.Map // partition key -> *pourOrder
+
+func getPourOrder(key string) *pourOrder {
+	order, _ := orderEvent.LoadOrStore(key, &pourOrder{})
+	return order.(*pourOrder)
+}
 
 func PourItemToHolders(
 	ctx context.Context,
@@ -263,30 +274,33 @@ func PourItemToHolders(
 		}
 		buckey := holders[idx].BucketKey(groupby)
 
+		// lock before loading: a waiter holding a bucket replaced meanwhile would delete the new one
+		var order *pourOrder
+		if holders[idx].orderEvent {
+			order = getPourOrder(buckey)
+			order.mu.Lock()
+		}
+
 		// we need to either find the existing bucket, or create a new one (if it's the first event to hit it for this partition key)
 		bucket, err := LoadOrStoreBucketFromHolder(ctx, buckey, buckets, &holders[idx], parsed.ExpectMode)
 		if err != nil {
+			if order != nil {
+				order.mu.Unlock()
+			}
+
 			return false, fmt.Errorf("failed to load or store bucket: %w", err)
 		}
 		// finally, pour the even into the bucket
 
-		if bucket.Factory.orderEvent {
-			if orderEvent == nil {
-				orderEvent = make(map[string]*sync.WaitGroup)
-			}
-			if orderEvent[buckey] != nil {
-				orderEvent[buckey].Wait()
-			} else {
-				orderEvent[buckey] = &sync.WaitGroup{}
-			}
-
-			orderEvent[buckey].Add(1)
+		if order != nil {
+			order.pending.Add(1)
 		}
 
 		err = PourItemToBucket(ctx, bucket, &holders[idx], buckets, &parsed, collector)
 
-		if bucket.Factory.orderEvent {
-			orderEvent[buckey].Wait()
+		if order != nil {
+			order.pending.Wait()
+			order.mu.Unlock()
 		}
 
 		if err != nil {
