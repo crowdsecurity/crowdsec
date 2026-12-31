@@ -90,6 +90,19 @@ teardown() {
     refute_line 'baz'
 }
 
+@test "machines [delete|inspect] does not offer names with shell syntax" {
+    # these can be registered remotely, without authentication
+    rune -0 cscli machines add -a -f /dev/null 'foo-$(id)'
+    rune -0 cscli machines add -a -f /dev/null 'foo-`id`'
+    rune -0 cscli machines add -a -f /dev/null foo-good
+    rune -0 cscli __complete machines delete 'foo'
+    assert_line --index 0 'foo-good'
+    refute_line --partial 'id'
+    rune -0 cscli __complete machines inspect 'foo'
+    assert_line --index 0 'foo-good'
+    refute_line --partial 'id'
+}
+
 @test "heartbeat is initially null" {
     rune -0 cscli machines add foo --auto --file /dev/null
     rune -0 cscli machines list -o json

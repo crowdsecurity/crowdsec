@@ -9,6 +9,7 @@ import (
 
 	"github.com/crowdsecurity/crowdsec/cmd/crowdsec-cli/core/args"
 	"github.com/crowdsecurity/crowdsec/cmd/crowdsec-cli/core/clientinfo"
+	"github.com/crowdsecurity/crowdsec/cmd/crowdsec-cli/core/completion"
 	"github.com/crowdsecurity/crowdsec/cmd/crowdsec-cli/core/require"
 	"github.com/crowdsecurity/crowdsec/pkg/csconfig"
 	"github.com/crowdsecurity/crowdsec/pkg/database"
@@ -128,7 +129,7 @@ func (cli *cliMachines) validMachineID(cmd *cobra.Command, args []string, toComp
 	ret := []string{}
 
 	for _, machine := range machines {
-		if strings.Contains(machine.MachineId, toComplete) && !slices.Contains(args, machine.MachineId) {
+		if strings.Contains(machine.MachineId, toComplete) && !slices.Contains(args, machine.MachineId) && completion.IsSafe(machine.MachineId) {
 			ret = append(ret, machine.MachineId)
 		}
 	}
