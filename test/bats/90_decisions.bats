@@ -97,6 +97,51 @@ teardown() {
     assert_json '[]'
 }
 
+@test "cscli decisions list --ip, search the decisions of any origin" {
+    TOKEN=$(lp-get-token)
+    export TOKEN
+
+    # alert_from <origin> <ip>...
+    alert_from() {
+        jq -nc '$ARGS.positional as [$origin, $_] | [{
+            capacity: 0, events: [], events_count: 1, leakspeed: "0", message: "", simulated: false,
+            scenario: "test", scenario_hash: "", scenario_version: "", source: {scope: $origin, value: ""},
+            start_at: (now | todate), stop_at: (now | todate),
+            decisions: [$ARGS.positional[1:][] | {
+                duration: "4h", origin: $origin, scenario: "test", scope: "Ip", type: "ban", value: .
+            }]
+        }]' --args "$@"
+    }
+
+    rune -0 cscli decisions add --ip 1.2.3.4
+    rune -0 curl-with-token /v1/alerts --json "$(alert_from lists 1.2.3.4 1.2.3.5)"
+    rune -0 curl-with-token /v1/alerts --json "$(alert_from CAPI 1.2.3.6 1.2.3.7)"
+
+    list_ip() {
+        cscli decisions list -o json --ip "$@" | jq -c '[.[].decisions[] | .origin + " " + .value] | sort'
+    }
+
+    # the blocklist does not hide the local decision
+    rune -0 list_ip 1.2.3.4
+    assert_json '["cscli 1.2.3.4","lists 1.2.3.4"]'
+    rune -0 list_ip 1.2.3.5
+    assert_json '["lists 1.2.3.5"]'
+    rune -0 list_ip 1.2.3.6
+    assert_json '["CAPI 1.2.3.6"]'
+    rune -0 list_ip 9.9.9.9
+    assert_json '[]'
+
+    # an explicit limit is still respected
+    rune -0 list_ip 1.2.3.4 --limit 1
+    rune -0 jq length <(output)
+    assert_output 1
+
+    # without --ip, -a is still required
+    rune -0 cscli decisions list -o json
+    rune -0 jq -c '[.[].decisions[].origin]' <(output)
+    assert_json '["cscli"]'
+}
+
 @test "cscli decisions import" {
     # required input
     rune -1 cscli decisions import
