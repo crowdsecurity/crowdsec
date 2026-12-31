@@ -60,6 +60,8 @@ func (cli *cliItem) install(ctx context.Context, args []string, interactive bool
 		return err
 	}
 
+	plan.SetDataProvider(contentProvider)
+
 	for _, name := range args {
 		item := hub.GetItem(cli.name, name)
 		if item == nil {

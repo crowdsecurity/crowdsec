@@ -11,6 +11,8 @@ type CscliCfg struct {
 	HubBranch        string           `yaml:"hub_branch"`
 	HubURLTemplate   string           `yaml:"__hub_url_template__,omitempty"`
 	HubWithContent   bool             `yaml:"hub_with_content,omitempty"`
+	HubDataURL       string           `yaml:"__hub_data_url__,omitempty"`
+	HubDataBranch    string           `yaml:"__hub_data_branch__,omitempty"`
 	SimulationConfig SimulationConfig `yaml:"-"`
 	DbConfig         *DatabaseCfg     `yaml:"-"`
 

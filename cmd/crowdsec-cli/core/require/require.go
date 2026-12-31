@@ -1,15 +1,18 @@
 package require
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"path/filepath"
 
 	"github.com/sirupsen/logrus"
 
 	"github.com/crowdsecurity/crowdsec/pkg/csconfig"
 	"github.com/crowdsecurity/crowdsec/pkg/cwhub"
+	"github.com/crowdsecurity/crowdsec/pkg/cwversion"
 	"github.com/crowdsecurity/crowdsec/pkg/database"
 )
 
@@ -102,8 +105,14 @@ func HubDownloader(ctx context.Context, c *csconfig.Config) (*cwhub.Downloader, 
 
 	urlTemplate := HubURLTemplate(c)
 	remote := &cwhub.Downloader{
-		Branch:      branch,
-		URLTemplate: urlTemplate,
+		Branch:        branch,
+		URLTemplate:   urlTemplate,
+		DataURL:       c.Cscli.HubDataURL,
+		DataBranch:    cmp.Or(c.Cscli.HubDataBranch, cwhub.DataBranch(cwversion.BaseVersion())),
+	}
+
+	if c.Hub != nil {
+		remote.DataIndexFile = filepath.Join(filepath.Dir(c.Hub.HubIndexFile), cwhub.DataIndexFileName)
 	}
 
 	return remote, nil

@@ -97,8 +97,89 @@ type DataSet struct {
 	Data []enrichment.DataProvider `yaml:"data,omitempty"`
 }
 
+// DataProvider checks and downloads the data files listed in the hub data index.
+type DataProvider interface {
+	DataPath(sourceURL string) (string, bool)
+	DataIndex(ctx context.Context, logger *log.Logger) (*cwhub.DataIndex, error)
+	FetchDataIndex(ctx context.Context, force bool, logger *log.Logger) (bool, error)
+	FetchDataFile(ctx context.Context, path, destPath, wantHash string, logger *log.Logger) error
+}
+
+// downloadIndexedData handles a data file listed in the data index. handled is false
+// when the index doesn't know the file, and the caller must download it the old way.
+func downloadIndexedData(ctx context.Context, dp DataProvider, sourceURL, destPath string, force bool) (handled bool, downloaded bool, err error) {
+	if dp == nil {
+		return false, false, nil
+	}
+
+	path, ok := dp.DataPath(sourceURL)
+	if !ok {
+		return false, false, nil
+	}
+
+	logger := log.StandardLogger()
+
+	idx, err := dp.DataIndex(ctx, logger)
+	if err != nil {
+		logger.Debugf("no hub data index (%s), checking %s by content", err, sourceURL)
+		return false, false, nil
+	}
+
+	localHash, err := cwhub.LocalSHA256(destPath)
+	if err != nil {
+		return true, false, err
+	}
+
+	switch status := idx.Classify(path, localHash); status {
+	case cwhub.DataFileUnknown:
+		return false, false, nil
+	case cwhub.DataFileUpToDate:
+		logger.Debugf("%s is up to date", destPath)
+		return true, false, nil
+	case cwhub.DataFileCustom:
+		if !force {
+			logger.Warnf("%s does not match any published version of %s, not updating it (use --force to overwrite)", destPath, path)
+			return true, false, nil
+		}
+	case cwhub.DataFileMissing, cwhub.DataFileOutdated:
+	}
+
+	err = dp.FetchDataFile(ctx, path, destPath, idx.Files[path].Latest, logger)
+
+	var mismatch downloader.HashMismatchError
+	if errors.As(err, &mismatch) {
+		// the file may have been published after our copy of the index: revalidate once
+		logger.Infof("%s: %s, refreshing the data index", path, err)
+
+		if _, ferr := dp.FetchDataIndex(ctx, true, logger); ferr != nil {
+			return true, false, fmt.Errorf("%w (and refreshing the data index failed: %w)", err, ferr)
+		}
+
+		if idx, err = dp.DataIndex(ctx, logger); err != nil {
+			return true, false, err
+		}
+
+		entry, ok := idx.Files[path]
+		if !ok {
+			return true, false, fmt.Errorf("%s is no longer in the hub data index", path)
+		}
+
+		if entry.Latest == localHash {
+			return true, false, nil
+		}
+
+		err = dp.FetchDataFile(ctx, path, destPath, entry.Latest, logger)
+	}
+
+	if err != nil {
+		return true, false, err
+	}
+
+	return true, true, nil
+}
+
 // downloadDataSet downloads all the data files for an item.
-func downloadDataSet(ctx context.Context, dataFolder string, force bool, reader io.Reader) (bool, error) {
+func downloadDataSet(ctx context.Context, dataFolder string, force bool, reader io.Reader, dp DataProvider) (bool, error) {
 	needReload := false
 
 	dec := yaml.NewDecoder(reader)
@@ -132,6 +213,16 @@ func downloadDataSet(ctx context.Context, dataFolder string, force bool, reader 
 				return needReload, err
 			}
 
+			handled, downloaded, err := downloadIndexedData(ctx, dp, dataS.SourceURL, destPath, force)
+			if err != nil {
+				return needReload, fmt.Errorf("while getting data: %w", err)
+			}
+
+			if handled {
+				needReload = needReload || downloaded
+				continue
+			}
+
 			d := downloader.
 				New().
 				WithHTTPClient(cwhub.HubClient).
@@ -148,7 +239,7 @@ func downloadDataSet(ctx context.Context, dataFolder string, force bool, reader 
 					WithShelfLife(7 * 24 * time.Hour)
 			}
 
-			downloaded, err := d.Download(ctx, dataS.SourceURL)
+			downloaded, err = d.Download(ctx, dataS.SourceURL)
 			if err != nil {
 				return needReload, fmt.Errorf("while getting data: %w", err)
 			}
@@ -191,7 +282,7 @@ func (c *DownloadCommand) Run(ctx context.Context, plan *ActionPlan) error {
 
 	defer reader.Close()
 
-	needReload, err := downloadDataSet(ctx, plan.hub.GetDataDir(), c.Force, reader)
+	needReload, err := downloadDataSet(ctx, plan.hub.GetDataDir(), c.Force, reader, plan.dataProvider)
 	if err != nil {
 		return fmt.Errorf("while downloading data for %s: %w", i.FileName, err)
 	}

@@ -227,7 +227,19 @@ func (cli *cliHub) update(ctx context.Context, withContent bool) error {
 		return fmt.Errorf("failed to update hub: %w", err)
 	}
 
-	if !updated && (log.StandardLogger().Level >= log.InfoLevel) {
+	// older hubs have no data index: data files are then checked by content
+	dataUpdated, err := indexProvider.FetchDataIndex(ctx, true, log.StandardLogger())
+
+	var notFound cwhub.NotFoundError
+
+	switch {
+	case errors.As(err, &notFound):
+		log.Debugf("the hub has no data index: %s", err)
+	case err != nil:
+		log.Warnf("could not update the hub data index: %s", err)
+	}
+
+	if !updated && !dataUpdated && (log.StandardLogger().Level >= log.InfoLevel) {
 		fmt.Fprintln(os.Stdout, "Nothing to do, the hub index is up to date.")
 	}
 
@@ -286,6 +298,8 @@ func (cli *cliHub) upgrade(ctx context.Context, interactive bool, dryRun bool, f
 	if err != nil {
 		return err
 	}
+
+	plan.SetDataProvider(contentProvider)
 
 	for _, itemType := range cwhub.ItemTypes {
 		for _, item := range hub.GetInstalledByType(itemType, true) {

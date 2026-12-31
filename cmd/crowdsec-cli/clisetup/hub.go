@@ -92,6 +92,7 @@ func (cli *cliSetup) install(ctx context.Context, interactive bool, dryRun bool,
 	verbosePlan := dryRun
 
 	plan := hubops.NewActionPlan(hub)
+	plan.SetDataProvider(contentProvider)
 
 	for _, itemMap := range hubSpecs {
 		for itemType, itemNames := range itemMap {

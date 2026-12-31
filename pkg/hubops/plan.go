@@ -71,6 +71,14 @@ type ActionPlan struct {
 
 	// Indicates whether a reload of the CrowdSec service is required after executing the action plan.
 	ReloadNeeded bool
+
+	// Checks and downloads hub data files against the data index. If nil, data files are
+	// compared with the remote content instead.
+	dataProvider DataProvider
+}
+
+func (p *ActionPlan) SetDataProvider(dp DataProvider) {
+	p.dataProvider = dp
 }
 
 func NewActionPlan(hub *cwhub.Hub) *ActionPlan {

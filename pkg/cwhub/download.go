@@ -20,6 +20,14 @@ type NotFoundError = downloader.NotFoundError
 type Downloader struct {
 	Branch      string
 	URLTemplate string
+
+	// hub data files: where to find them, and which branch matches this crowdsec version
+	DataURL       string
+	DataBranch    string
+	DataIndexFile string
+
+	dataIndex    *DataIndex
+	dataIndexErr error
 }
 
 // IndexProvider retrieves and writes .index.json
