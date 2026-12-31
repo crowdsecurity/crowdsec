@@ -29,6 +29,7 @@ require (
 	github.com/corazawaf/libinjection-go v0.3.7
 	github.com/crowdsecurity/dlog v0.0.2
 	github.com/crowdsecurity/go-cs-lib v0.0.25
+	github.com/crowdsecurity/go-sqllexer v0.1.1
 	github.com/crowdsecurity/machineid v1.0.3
 	github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc
 	github.com/evanw/esbuild v0.28.2
