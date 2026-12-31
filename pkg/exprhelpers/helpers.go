@@ -83,22 +83,48 @@ func GetExprOptions(ctx map[string]any) []expr.Option {
 func GeoIPInit(datadir string) error {
 	var err error
 
-	geoIPCityReader, err = openGeoIP2(filepath.Join(datadir, "GeoLite2-City.mmdb"))
+	closeIP2Location()
+
+	// Drop readers left from a previous init so a switch to an IP2Location BIN
+	// database does not keep serving a closed GeoLite2 reader.
+	geoIPCityReader = nil
+	geoIPASNReader = nil
+	geoIPRangeReader = nil
+
+	cityLoadedFromIP2Location, err := initIP2LocationCity(datadir)
 	if err != nil {
-		log.Errorf("unable to open GeoLite2-City.mmdb : %s", err)
-		return err
+		// keep the default GeoLite2 database if the optional IP2Location one cannot be opened
+		log.Errorf("%s", err)
+		cityLoadedFromIP2Location = false
 	}
 
-	geoIPASNReader, err = openGeoIP2(filepath.Join(datadir, "GeoLite2-ASN.mmdb"))
-	if err != nil {
-		log.Errorf("unable to open GeoLite2-ASN.mmdb : %s", err)
-		return err
+	if !cityLoadedFromIP2Location {
+		geoIPCityReader, err = openGeoIP2(filepath.Join(datadir, "GeoLite2-City.mmdb"))
+		if err != nil {
+			log.Errorf("unable to open GeoLite2-City.mmdb : %s", err)
+			return err
+		}
 	}
 
-	geoIPRangeReader, err = openMMDB(filepath.Join(datadir, "GeoLite2-ASN.mmdb"))
+	asnLoadedFromIP2Location, err := initIP2LocationASN(datadir)
 	if err != nil {
-		log.Errorf("unable to open GeoLite2-ASN.mmdb : %s", err)
-		return err
+		// keep the default GeoLite2 database if the optional IP2Location one cannot be opened
+		log.Errorf("%s", err)
+		asnLoadedFromIP2Location = false
+	}
+
+	if !asnLoadedFromIP2Location {
+		geoIPASNReader, err = openGeoIP2(filepath.Join(datadir, "GeoLite2-ASN.mmdb"))
+		if err != nil {
+			log.Errorf("unable to open GeoLite2-ASN.mmdb : %s", err)
+			return err
+		}
+
+		geoIPRangeReader, err = openMMDB(filepath.Join(datadir, "GeoLite2-ASN.mmdb"))
+		if err != nil {
+			log.Errorf("unable to open GeoLite2-ASN.mmdb : %s", err)
+			return err
+		}
 	}
 
 	return nil
@@ -116,6 +142,8 @@ func GeoIPClose() {
 	if geoIPRangeReader != nil {
 		geoIPRangeReader.Close()
 	}
+
+	closeIP2Location()
 }
 
 func Init(databaseClient *database.Client) error {

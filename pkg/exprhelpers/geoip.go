@@ -2,14 +2,20 @@ package exprhelpers
 
 import (
 	"net"
+
+	"github.com/oschwald/geoip2-golang"
 )
 
 func GeoIPEnrich(params ...any) (any, error) {
-	if geoIPCityReader == nil {
+	if !cityLoaded() {
 		return nil, nil
 	}
 
 	ip := params[0].(string)
+
+	if ip2locationCityBIN != nil {
+		return ip2locationCityLookup(ip)
+	}
 
 	parsedIP := net.ParseIP(ip)
 
@@ -25,7 +31,7 @@ func GeoIPEnrich(params ...any) (any, error) {
 // country code, returning an empty string on any nil/parse/lookup failure.
 // Intended for internal Go callers; expr rules use IPToCountry.
 func IPToCountryString(ip string) string {
-	if geoIPCityReader == nil || ip == "" {
+	if !cityLoaded() || ip == "" {
 		return ""
 	}
 
@@ -34,7 +40,16 @@ func IPToCountryString(ip string) string {
 		return ""
 	}
 
-	city, err := geoIPCityReader.City(parsedIP)
+	var (
+		city *geoip2.City
+		err  error
+	)
+
+	if ip2locationCityBIN != nil {
+		city, err = ip2locationCityLookup(ip)
+	} else {
+		city, err = geoIPCityReader.City(parsedIP)
+	}
 	if err != nil || city == nil {
 		return ""
 	}
@@ -52,13 +67,18 @@ func IPToCountry(params ...any) (any, error) {
 }
 
 func GeoIPASNEnrich(params ...any) (any, error) {
-	if geoIPASNReader == nil {
+	if !asnLoaded() {
 		return nil, nil
 	}
 
 	ip := params[0].(string)
 
 	parsedIP := net.ParseIP(ip)
+
+	if ip2locationASNBIN != nil {
+		return ip2locationASNLookup(ip)
+	}
+
 	asn, err := geoIPASNReader.ASN(parsedIP)
 	if err != nil {
 		return nil, err
