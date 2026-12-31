@@ -90,6 +90,11 @@ teardown() {
 
     rune -0 cscli decisions list --ip 5.5.5.5 -o json
     assert_json '[]'
+
+    # deleted, but its alert still has active decisions
+    rune -0 cscli decisions delete --ip 1.2.3.4
+    rune -0 cscli decisions list --ip 1.2.3.4 -o json
+    assert_json '[]'
 }
 
 @test "cscli decisions import" {

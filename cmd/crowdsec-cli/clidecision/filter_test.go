@@ -9,10 +9,12 @@ import (
 )
 
 func TestFilterDecisions(t *testing.T) {
+	active := "3h59m58s"
+
 	newAlert := func(scopeValues ...string) *models.Alert {
 		alert := &models.Alert{}
 		for i := 0; i < len(scopeValues); i += 2 {
-			alert.Decisions = append(alert.Decisions, &models.Decision{Scope: &scopeValues[i], Value: &scopeValues[i+1]})
+			alert.Decisions = append(alert.Decisions, &models.Decision{Scope: &scopeValues[i], Value: &scopeValues[i+1], Duration: &active})
 		}
 
 		return alert
@@ -105,6 +107,35 @@ func TestFilterDecisions(t *testing.T) {
 			}
 
 			require.Equal(t, tc.expected, got)
+		})
+	}
+}
+
+func TestFilterDecisionsExpired(t *testing.T) {
+	scope, value, other := "Ip", "1.2.3.4", "9.9.9.9"
+
+	tests := []struct {
+		name     string
+		duration string
+		expected int
+	}{
+		{name: "active", duration: "1s", expected: 1},
+		{name: "no time left", duration: "0s", expected: 0},
+		{name: "expired", duration: "-1h0m3s", expected: 0},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			active := "4h0m0s"
+			// the other decision is why LAPI still returns the alert
+			alerts := models.GetAlertsResponse{{Decisions: []*models.Decision{
+				{Scope: &scope, Value: &value, Duration: &tc.duration},
+				{Scope: &scope, Value: &other, Duration: &active},
+			}}}
+
+			filtered, err := filterDecisions(alerts, false, value)
+			require.NoError(t, err)
+			require.Len(t, filtered, tc.expected)
 		})
 	}
 }
