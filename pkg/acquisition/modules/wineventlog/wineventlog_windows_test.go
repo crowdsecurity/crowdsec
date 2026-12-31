@@ -7,8 +7,10 @@ import (
 	"time"
 
 	log "github.com/sirupsen/logrus"
+	logtest "github.com/sirupsen/logrus/hooks/test"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/svc/eventlog"
 	"gopkg.in/tomb.v2"
 
@@ -240,6 +242,64 @@ event_ids:
 		}
 		to.Kill(nil)
 		_ = to.Wait()
+	}
+}
+
+// gapHook calls fill once, between a read that found nothing and whatever the reader does next.
+type gapHook struct{ fill func() }
+
+func (*gapHook) Levels() []log.Level { return []log.Level{log.TraceLevel} }
+
+func (h *gapHook) Fire(e *log.Entry) error {
+	if fill := h.fill; fill != nil && e.Message == "no more events" {
+		h.fill = nil
+		fill()
+	}
+
+	return nil
+}
+
+// An event signaled right after an empty read must still be delivered.
+func TestEventAfterEmptyRead(t *testing.T) {
+	evthandler, err := eventlog.Open("Application")
+	require.NoError(t, err)
+
+	defer evthandler.Close()
+
+	f := Source{}
+	logger, _ := logtest.NewNullLogger()
+	logger.SetLevel(log.TraceLevel)
+	logger.AddHook(&gapHook{fill: func() {
+		signal := f.evtConfig.SignalEvent
+		windows.ResetEvent(signal) // wait for the signal of this event, not an earlier one
+		evthandler.Info(44, "in the gap")
+
+		if status, _ := windows.WaitForSingleObject(signal, 5000); status == windows.WAIT_OBJECT_0 {
+			_ = windows.SetEvent(signal) // the wait cleared it
+		}
+	}})
+
+	err = f.Configure(t.Context(), []byte(`source: wineventlog
+event_channel: Application
+event_ids:
+ - 44`), logger.WithField("type", ModuleName), metrics.AcquisitionMetricsLevelNone)
+	require.NoError(t, err)
+
+	out := make(chan pipeline.Event)
+	reader := &tomb.Tomb{}
+	err = f.StreamingAcquisition(t.Context(), out, reader)
+	require.NoError(t, err)
+
+	defer func() {
+		reader.Kill(nil)
+		_ = reader.Wait()
+	}()
+
+	select {
+	case event := <-out:
+		require.Contains(t, event.Line.Raw, "in the gap")
+	case <-time.After(10 * time.Second):
+		require.Fail(t, "event not delivered")
 	}
 }
 

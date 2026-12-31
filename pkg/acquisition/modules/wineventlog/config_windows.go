@@ -108,7 +108,7 @@ func (s *Source) generateConfig(query string, live bool) (*winlog.SubscribeConfi
 		// Create a subscription signaler.
 		config.SignalEvent, err = windows.CreateEvent(
 			nil, // Default security descriptor.
-			1,   // Manual reset.
+			0,   // Auto reset: a ResetEvent after an empty read can erase the signal of a newer event.
 			1,   // Initial state is signaled.
 			nil) // Optional name.
 		if err != nil {
