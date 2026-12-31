@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -32,7 +33,26 @@ type cliDecisions struct {
 	cfg    csconfig.Getter
 }
 
+// activeDecisions drops the expired or deleted decisions, and the alerts left with none.
+//
+// LAPI returns all the decisions of an alert as long as one of them is active.
+func activeDecisions(alerts models.GetAlertsResponse) models.GetAlertsResponse {
+	for _, alert := range alerts {
+		alert.Decisions = slices.DeleteFunc(alert.Decisions, func(d *models.Decision) bool {
+			remaining, err := time.ParseDuration(*d.Duration)
+			return err == nil && remaining <= 0
+		})
+	}
+
+	return slices.DeleteFunc(alerts, func(a *models.Alert) bool {
+		return len(a.Decisions) == 0
+	})
+}
+
 func (cli *cliDecisions) decisionsToTable(alerts *models.GetAlertsResponse, printMachine bool) error {
+	// before the dedup, or an expired decision could hide an active one
+	*alerts = activeDecisions(*alerts)
+
 	// here we cheat a bit: to make it more readable for the user, we dedup some entries
 	spamLimit := make(map[string]bool)
 	skipped := 0

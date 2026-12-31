@@ -207,3 +207,45 @@ teardown() {
     assert_stderr --partial 'Processing chunk of 1 decisions'
     assert_output --partial 'Imported 3 decisions'
 }
+
+@test "cscli decisions list, don't show expired or deleted decisions" {
+    rune -0 cscli decisions import -i - --format values <<<"1.2.3.4"
+    rune -0 cscli decisions list -o json
+    rune -0 jq '.[0].decisions[0].id' <(output)
+    active_id="$output"
+
+    # same IP in a newer alert, that is still listed because of 9.9.9.9
+    rune -0 cscli decisions import -i - --format values <<-EOT
+	1.2.3.4
+	9.9.9.9
+	EOT
+    rune -0 cscli decisions list -o json
+    rune -0 jq '.[0].decisions[] | select(.value=="1.2.3.4").id' <(output)
+    assert_output --regexp '^[0-9]+$'
+    refute_output "$active_id"
+    rune -0 cscli decisions delete --id "$output"
+
+    # the deleted decision does not hide the active one
+    rune -0 cscli decisions list -o json
+    rune -0 jq -c '[.[].decisions[] | select(.value=="1.2.3.4").id]' <(output)
+    assert_json "[$active_id]"
+
+    rune -0 cscli decisions delete --ip 1.2.3.4
+
+    rune -0 cscli decisions list -o json
+    rune -0 jq -c '[.[].decisions[].value]' <(output)
+    assert_json '["9.9.9.9"]'
+
+    rune -0 cscli decisions list -o raw
+    assert_output --partial 'Ip:9.9.9.9'
+    refute_output --partial 'Ip:1.2.3.4'
+
+    rune -0 cscli decisions list -o human
+    assert_output --partial 'Ip:9.9.9.9'
+    refute_output --partial 'Ip:1.2.3.4'
+
+    # alerts still show it
+    rune -0 cscli alerts list -o json
+    rune -0 jq -c '[.[].decisions[] | select(.value=="1.2.3.4")] | length' <(output)
+    assert_output 2
+}
