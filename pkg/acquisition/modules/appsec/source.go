@@ -34,6 +34,8 @@ type Source struct {
 	lapiCACertPool        *x509.CertPool
 	authGroup             singleflight.Group
 	httpClient            *http.Client
+	capabilities          []byte // JSON document
+	capabilitiesETag      string
 }
 
 type AuthCache struct {

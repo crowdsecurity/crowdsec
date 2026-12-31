@@ -47,6 +47,26 @@ var AppsecOutOfBandDropped = prometheus.NewCounterVec(
 	[]string{"source", "appsec_engine"},
 )
 
+const AppsecMalformedEnvelopesMetricName = "cs_appsec_malformed_envelopes_total"
+
+var AppsecMalformedEnvelopes = prometheus.NewCounterVec(
+	prometheus.CounterOpts{
+		Name: AppsecMalformedEnvelopesMetricName,
+		Help: "Requests blocked because the envelope sent by the bouncer was malformed.",
+	},
+	[]string{"source", "appsec_engine", "reason"},
+)
+
+const AppsecIncompleteHeadersMetricName = "cs_appsec_incomplete_headers_total"
+
+var AppsecIncompleteHeaders = prometheus.NewCounterVec(
+	prometheus.CounterOpts{
+		Name: AppsecIncompleteHeadersMetricName,
+		Help: "Requests with headers that the bouncer could not forward.",
+	},
+	[]string{"source", "appsec_engine"},
+)
+
 const AppsecReqCounterMetricName = "cs_appsec_reqs_total"
 
 var AppsecReqCounter = prometheus.NewCounterVec(

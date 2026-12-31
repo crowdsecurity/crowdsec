@@ -211,7 +211,7 @@ func (r *AppsecRunner) processRequest(ctx context.Context, state *appsec.AppsecR
 		// We don't close the transaction here, as it would reset coraza internal state and break variable tracking.
 	}()
 
-	state.Tx.ProcessConnection(request.ClientIP, 0, "", 0)
+	state.Tx.ProcessConnection(request.ClientIP, int(request.ClientPort), "", 0)
 
 	// ProcessURI already extracts ARGS_GET from the query string.
 	state.Tx.ProcessURI(request.URI, request.Method, request.Proto)
@@ -221,20 +221,7 @@ func (r *AppsecRunner) processRequest(ctx context.Context, state *appsec.AppsecR
 		return nil
 	}
 
-	for k, vr := range request.Headers {
-		for _, v := range vr {
-			state.Tx.AddRequestHeader(k, v)
-		}
-	}
-
-	if request.ClientHost != "" {
-		state.Tx.AddRequestHeader("Host", request.ClientHost)
-		state.Tx.SetServerName(request.ClientHost)
-	}
-
-	if request.TransferEncoding != nil {
-		state.Tx.AddRequestHeader("Transfer-Encoding", request.TransferEncoding[0])
-	}
+	addRequestHeaders(&state.Tx, request)
 
 	in = state.Tx.ProcessRequestHeaders()
 
@@ -273,6 +260,34 @@ func (r *AppsecRunner) processRequest(ctx context.Context, state *appsec.AppsecR
 	r.dropOnProtocolError(state, request, bodyProtocolErrors)
 
 	return nil
+}
+
+func addRequestHeaders(tx *appsec.ExtendedTransaction, request *appsec.ParsedRequest) {
+	if request.ClientHost != "" {
+		tx.SetServerName(request.ClientHost)
+	}
+
+	if request.WireHeaders != nil {
+		for _, h := range request.WireHeaders {
+			tx.AddRequestHeader(h.Name, h.Value)
+		}
+
+		return
+	}
+
+	for k, vr := range request.Headers {
+		for _, v := range vr {
+			tx.AddRequestHeader(k, v)
+		}
+	}
+
+	if request.ClientHost != "" {
+		tx.AddRequestHeader("Host", request.ClientHost)
+	}
+
+	if request.TransferEncoding != nil {
+		tx.AddRequestHeader("Transfer-Encoding", request.TransferEncoding[0])
+	}
 }
 
 func (r *AppsecRunner) dropProtocolError(state *appsec.AppsecRequestState, request *appsec.ParsedRequest, perr *appsec.ProtocolError) {

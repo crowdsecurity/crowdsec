@@ -434,6 +434,24 @@ type BodySettings struct {
 	Decompress bool `yaml:"decompress_body"`
 }
 
+// EffectiveMaxSize is MaxSize, or the default when it is not set.
+func (s BodySettings) EffectiveMaxSize() int64 {
+	if s.MaxSize <= 0 {
+		return DefaultMaxBodySize
+	}
+
+	return s.MaxSize
+}
+
+// EffectiveAction is Action, or the default when it is not set.
+func (s BodySettings) EffectiveAction() string {
+	if s.Action == "" {
+		return BodySizeActionDrop
+	}
+
+	return s.Action
+}
+
 // AppsecPhaseConfig holds configuration scoped to a specific phase (inband or outofband).
 // Hooks defined here are automatically dispatched only during the corresponding phase.
 // on_challenge and on_challenge_submit are in-band only; setting them under

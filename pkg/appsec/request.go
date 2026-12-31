@@ -18,6 +18,7 @@ import (
 	"github.com/google/uuid"
 	log "github.com/sirupsen/logrus"
 
+	"github.com/crowdsecurity/crowdsec/pkg/appsec/csa"
 	"github.com/crowdsecurity/crowdsec/pkg/exprhelpers"
 )
 
@@ -105,6 +106,16 @@ type ParsedRequest struct {
 	// ProtocolErrors are the client's protocol violations. The runner drops the request unless
 	// pre_eval allowed every kind.
 	ProtocolErrors []ProtocolError `json:"protocol_errors,omitempty"`
+	// WireHeaders are the headers as the client sent them, in order. When it is not nil, the WAF
+	// evaluates these, and Headers, Host and TransferEncoding only serve hooks and events.
+	WireHeaders []csa.Header `json:"wire_headers,omitempty"`
+	// ClientPort is 0 when the bouncer didn't send it.
+	ClientPort uint16 `json:"client_port,omitempty"`
+	// HeadersIncomplete means the client sent headers that the bouncer could not forward: the WAF
+	// did not see them.
+	HeadersIncomplete bool `json:"headers_incomplete,omitempty"`
+	// HeadersRebuilt means the order and case of WireHeaders are the bouncer's, not the client's.
+	HeadersRebuilt bool `json:"headers_rebuilt,omitempty"`
 }
 
 // ProtocolErrorKinds returns the kinds of r.ProtocolErrors as plain strings, so hook filters can
@@ -377,15 +388,7 @@ func readRequestBody(r *http.Request, bodySettings BodySettings, logger *log.Ent
 		return nil, false, false, nil
 	}
 
-	maxSize := bodySettings.MaxSize
-	if maxSize <= 0 {
-		maxSize = DefaultMaxBodySize
-	}
-
-	action := bodySettings.Action
-	if action == "" {
-		action = BodySizeActionDrop
-	}
+	maxSize := bodySettings.EffectiveMaxSize()
 
 	// Always read from the actual stream — never trust Content-Length.
 	// Read up to maxSize+1 bytes so we can detect whether the body exceeds the limit.
@@ -405,14 +408,29 @@ func readRequestBody(r *http.Request, bodySettings BodySettings, logger *log.Ent
 		_, _ = io.Copy(io.Discard, r.Body)
 	}
 
-	body, truncated, exceeded = applyBodySizeLimit(body, maxSize, action, logger)
-
-	if bodySettings.Decompress && len(body) > 0 {
-		body, truncated, exceeded = decompressBody(body, r.Header.Values("Content-Encoding"), truncated, maxSize, action, logger)
-	}
+	body, truncated, exceeded = applyBodySettings(body, int64(len(body)) > maxSize, r.Header.Values("Content-Encoding"), bodySettings, logger)
 
 	r.Body = io.NopCloser(bytes.NewBuffer(body))
 	return body, truncated, exceeded, nil
+}
+
+// applyBodySettings applies the size limit, then decompression, to a received body. oversized tells
+// if the client's body is over the limit: body may already have been cut to it.
+func applyBodySettings(body []byte, oversized bool, contentEncoding []string, bodySettings BodySettings, logger *log.Entry) (kept []byte, truncated, exceeded bool) {
+	maxSize := bodySettings.EffectiveMaxSize()
+
+	action := bodySettings.EffectiveAction()
+
+	kept = body
+	if oversized {
+		kept, truncated, exceeded = applyOversizeAction(body, maxSize, action, logger)
+	}
+
+	if bodySettings.Decompress && len(kept) > 0 {
+		kept, truncated, exceeded = decompressBody(kept, contentEncoding, truncated, maxSize, action, logger)
+	}
+
+	return kept, truncated, exceeded
 }
 
 // applyBodySizeLimit applies the oversize action to a body read with a maxSize+1 bound.
@@ -421,6 +439,10 @@ func applyBodySizeLimit(body []byte, maxSize int64, action string, logger *log.E
 		return body, false, false
 	}
 
+	return applyOversizeAction(body, maxSize, action, logger)
+}
+
+func applyOversizeAction(body []byte, maxSize int64, action string, logger *log.Entry) (kept []byte, truncated, exceeded bool) {
 	switch action {
 	case BodySizeActionDrop:
 		logger.Warnf("request body exceeds limit %d bytes, will drop request", maxSize)
@@ -430,7 +452,7 @@ func applyBodySizeLimit(body []byte, maxSize int64, action string, logger *log.E
 		return nil, false, false
 	case BodySizeActionPartial:
 		logger.Warnf("request body exceeds limit %d bytes, truncating", maxSize)
-		return body[:maxSize], true, false
+		return body[:min(int64(len(body)), maxSize)], true, false
 	}
 
 	return body, false, false
@@ -567,6 +589,39 @@ func normalizeRemoteAddr(remoteAddr string) string {
 	return ip.String()
 }
 
+// BouncerAddr returns the address of the peer in "host:port" form, and its normalized IP.
+func BouncerAddr(remoteAddr string) (string, string) {
+	// Unix socket peers have no address: "@" on Linux, "" on FreeBSD.
+	if remoteAddr == "@" || remoteAddr == "" {
+		remoteAddr = "127.0.0.1:65535"
+	}
+
+	return remoteAddr, normalizeRemoteAddr(remoteAddr)
+}
+
+// parseRequestTarget always returns a URL, so hooks and events have something to work with even
+// when the target is invalid.
+func parseRequestTarget(target string) (*url.URL, []ProtocolError) {
+	// ParseRequestURI, not Parse: the URI is a request target, so "//host/path" is a path and
+	// '#' is not a fragment delimiter. This matches what net/http and coraza do.
+	parsedURL, err := url.ParseRequestURI(target)
+
+	switch {
+	case err != nil:
+		path, query, _ := strings.Cut(target, "?")
+		parsedURL = &url.URL{Path: path, RawQuery: query}
+
+		return parsedURL, []ProtocolError{{Kind: ProtocolErrorMalformedURI, Detail: err.Error()}}
+	case parsedURL.Scheme != "":
+		return parsedURL, []ProtocolError{{
+			Kind:   ProtocolErrorMalformedURI,
+			Detail: fmt.Sprintf("unexpected scheme %q", parsedURL.Scheme),
+		}}
+	}
+
+	return parsedURL, nil
+}
+
 // Generate a ParsedRequest from a http.Request. ParsedRequest can be consumed by the App security Engine.
 // bodySettings controls the maximum body size and what to do when the limit is exceeded.
 func NewParsedRequestFromRequest(r *http.Request, logger *log.Entry, bodySettings BodySettings) (ParsedRequest, error) {
@@ -612,24 +667,7 @@ func NewParsedRequestFromRequest(r *http.Request, logger *log.Entry, bodySetting
 		delete(r.Header, h)
 	}
 
-	var protocolErrors []ProtocolError
-
-	// ParseRequestURI, not Parse: the URI is a request target, so "//host/path" is a path and
-	// '#' is not a fragment delimiter. This matches what net/http and coraza do.
-	parsedURL, err := url.ParseRequestURI(clientURI)
-
-	switch {
-	case err != nil:
-		protocolErrors = append(protocolErrors, ProtocolError{Kind: ProtocolErrorMalformedURI, Detail: err.Error()})
-		// Best-effort URL so hooks and events still have something to work with.
-		path, query, _ := strings.Cut(clientURI, "?")
-		parsedURL = &url.URL{Path: path, RawQuery: query}
-	case parsedURL.Scheme != "":
-		protocolErrors = append(protocolErrors, ProtocolError{
-			Kind:   ProtocolErrorMalformedURI,
-			Detail: fmt.Sprintf("unexpected scheme %q", parsedURL.Scheme),
-		})
-	}
+	parsedURL, protocolErrors := parseRequestTarget(clientURI)
 
 	originalHTTPRequest := r.Clone(r.Context())
 	originalHTTPRequest.Body = io.NopCloser(bytes.NewBuffer(body))
@@ -648,13 +686,10 @@ func NewParsedRequestFromRequest(r *http.Request, logger *log.Entry, bodySetting
 		r.Header.Del("User-Agent")
 	}
 
-	// Unix socket peers have no address: "@" on Linux, "" on FreeBSD.
-	if r.RemoteAddr == "@" || r.RemoteAddr == "" {
-		r.RemoteAddr = "127.0.0.1:65535"
-	}
+	bouncerAddr, bouncerIP := BouncerAddr(r.RemoteAddr)
 
 	return ParsedRequest{
-		RemoteAddr:           r.RemoteAddr,
+		RemoteAddr:           bouncerAddr,
 		UUID:                 transactionID,
 		ClientHost:           clientHost,
 		ClientIP:             clientIP,
@@ -671,7 +706,7 @@ func NewParsedRequestFromRequest(r *http.Request, logger *log.Entry, bodySetting
 		Args:                 exprhelpers.ParseQuery(parsedURL.RawQuery),
 		TransferEncoding:     r.TransferEncoding,
 		ResponseChannel:      make(chan AppsecTempResponse),
-		RemoteAddrNormalized: normalizeRemoteAddr(r.RemoteAddr),
+		RemoteAddrNormalized: bouncerIP,
 		HTTPRequest:          originalHTTPRequest,
 	}, nil
 }
