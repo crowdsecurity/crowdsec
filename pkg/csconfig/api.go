@@ -64,7 +64,7 @@ type LocalApiClientCfg struct {
 }
 
 type CTICfg struct {
-	Key          *string        `yaml:"key,omitempty"`
+	Key          *string        `yaml:"key,omitempty" sensitive:"true"`
 	CacheTimeout *time.Duration `yaml:"cache_timeout,omitempty"`
 	CacheSize    *int           `yaml:"cache_size,omitempty"`
 	Enabled      *bool          `yaml:"enabled,omitempty"`
@@ -334,7 +334,7 @@ type CapiWhitelist struct {
 
 type LocalAPIAutoRegisterCfg struct {
 	Enable              *bool        `yaml:"enabled"`
-	Token               string       `yaml:"token"`
+	Token               string       `yaml:"token" sensitive:"true"`
 	AllowedRanges       []string     `yaml:"allowed_ranges,omitempty"`
 	AllowedRangesParsed []*net.IPNet `yaml:"-"`
 }

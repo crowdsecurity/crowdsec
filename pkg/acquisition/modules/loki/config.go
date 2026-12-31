@@ -20,8 +20,8 @@ import (
 const lokiLimit int = 100
 
 type AuthConfiguration struct {
-	Username string `yaml:"username"`
-	Password string `yaml:"password"`
+	Username string `yaml:"username" sensitive:"true"`
+	Password string `yaml:"password" sensitive:"true"`
 }
 
 type Configuration struct {
@@ -31,7 +31,7 @@ type Configuration struct {
 	Limit                             int               `yaml:"limit"`  // Limit of logs to read
 	DelayFor                          time.Duration     `yaml:"delay_for"`
 	Since                             time.Duration     `yaml:"since"`
-	Headers                           map[string]string `yaml:"headers"`        // HTTP headers for talking to Loki
+	Headers                           map[string]string `yaml:"headers" sensitive:"true"`        // HTTP headers for talking to Loki
 	WaitForReady                      time.Duration     `yaml:"wait_for_ready"` // Retry interval, default is 10 seconds
 	Auth                              AuthConfiguration `yaml:"auth"`
 	MaxFailureDuration                time.Duration     `yaml:"max_failure_duration"` // Max duration of failure before stopping the source
