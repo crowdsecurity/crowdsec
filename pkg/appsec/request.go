@@ -37,7 +37,8 @@ const (
 type ProtocolErrorKind string
 
 const (
-	// ProtocolErrorMalformedURI: the request URI could not be parsed as a request target.
+	// ProtocolErrorMalformedURI: the request URI is not a valid request target. If allowed, rules
+	// still don't see what follows a '#', except in REQUEST_URI_RAW.
 	ProtocolErrorMalformedURI ProtocolErrorKind = "malformed_uri"
 	// ProtocolErrorTooManyArgs: the request has more arguments than SecArgumentsLimit, so coraza
 	// dropped the excess and rules would not see it. Detected during WAF evaluation, after
@@ -615,7 +616,7 @@ func NewParsedRequestFromRequest(r *http.Request, logger *log.Entry, bodySetting
 	var protocolErrors []ProtocolError
 
 	// ParseRequestURI, not Parse: the URI is a request target, so "//host/path" is a path and
-	// '#' is not a fragment delimiter. This matches what net/http and coraza do.
+	// '#' is not a fragment delimiter. This matches what net/http does.
 	parsedURL, err := url.ParseRequestURI(clientURI)
 
 	switch {
@@ -628,6 +629,12 @@ func NewParsedRequestFromRequest(r *http.Request, logger *log.Entry, bodySetting
 		protocolErrors = append(protocolErrors, ProtocolError{
 			Kind:   ProtocolErrorMalformedURI,
 			Detail: fmt.Sprintf("unexpected scheme %q", parsedURL.Scheme),
+		})
+	case strings.Contains(clientURI, "#"):
+		// Coraza ignores everything after '#', but proxies such as nginx can forward it to the backend.
+		protocolErrors = append(protocolErrors, ProtocolError{
+			Kind:   ProtocolErrorMalformedURI,
+			Detail: "unexpected '#' in request target",
 		})
 	}
 
