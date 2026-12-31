@@ -987,6 +987,10 @@ func (c *Client) DeleteAlertGraph(ctx context.Context, alertItem *ent.Alert) err
 func (c *Client) DeleteAlertByID(ctx context.Context, id int) error {
 	alertItem, err := c.Ent.Alert.Query().Where(alert.IDEQ(id)).Only(ctx)
 	if err != nil {
+		if ent.IsNotFound(err) {
+			return ItemNotFound
+		}
+
 		return err
 	}
 

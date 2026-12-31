@@ -182,7 +182,7 @@ teardown() {
     rune -1 cscli alerts delete --id "$ALERT_ID"
     refute_output
     assert_stderr --partial "unable to delete alert"
-    assert_stderr --partial "API error: ent: alert not found"
+    assert_stderr --partial "API error: object not found"
 }
 
 @test "cscli alerts delete (all)" {
