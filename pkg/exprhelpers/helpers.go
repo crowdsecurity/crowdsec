@@ -40,6 +40,7 @@ import (
 	"github.com/crowdsecurity/crowdsec/pkg/enrichment"
 	"github.com/crowdsecurity/crowdsec/pkg/fflag"
 	"github.com/crowdsecurity/crowdsec/pkg/metrics"
+	"github.com/crowdsecurity/crowdsec/pkg/sqlidetect"
 )
 
 var (
@@ -124,6 +125,7 @@ func Init(databaseClient *database.Client) error {
 	dataFileRe2 = make(map[string][]*re2.Regexp)
 	dataFileMap = make(map[string]*fileMapEntry)
 	dataFileBots = make(map[string][]*botEntry)
+	sqliClassifiers = make(map[string]*sqlidetect.Model)
 	dbClient = databaseClient
 
 	XMLCacheInit()
@@ -142,6 +144,7 @@ func ResetDataFiles() {
 	dataFileRegexCache = make(map[string]gcache.Cache)
 	dataFileMap = make(map[string]*fileMapEntry)
 	dataFileBots = make(map[string][]*botEntry)
+	sqliClassifiers = make(map[string]*sqlidetect.Model)
 }
 
 func RegexpCacheInit(filename string, cacheCfg enrichment.DataProvider) error {
@@ -217,6 +220,10 @@ func FileInit(directory string, filename string, fileType string) error {
 	if fileType == ChallengeJSDataType {
 		// Read off disk by the challenge runtime; nothing to index here.
 		return nil
+	}
+
+	if fileType == SQLIClassifierDataType {
+		return sqliClassifierInit(directory, filename)
 	}
 
 	ok, err := existsInFileMaps(filename, fileType)

@@ -1,6 +1,8 @@
 package appsecacquisition
 
 import (
+	"github.com/corazawaf/coraza/v3/experimental/plugins"
+
 	"github.com/crowdsecurity/crowdsec/pkg/acquisition/registry"
 	"github.com/crowdsecurity/crowdsec/pkg/acquisition/types"
 	"github.com/crowdsecurity/crowdsec/pkg/appsec"
@@ -21,4 +23,5 @@ const ModuleName = appsec.ModuleName
 //nolint:gochecknoinits
 func init() {
 	registry.RegisterFactory(ModuleName, func() types.DataSource { return &Source{} })
+	plugins.RegisterOperator(sqliClassifierOperator, newSQLIClassifier)
 }

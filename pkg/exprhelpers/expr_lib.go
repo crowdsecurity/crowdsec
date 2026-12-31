@@ -522,6 +522,13 @@ var exprFuncs = []exprCustomFunc{
 		},
 	},
 	{
+		name:     "ClassifierIsSQLI",
+		function: ClassifierIsSQLI,
+		signature: []any{
+			new(func(string, string) bool),
+		},
+	},
+	{
 		name:     "GeoIPEnrich",
 		function: GeoIPEnrich,
 		signature: []any{

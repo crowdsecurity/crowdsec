@@ -81,6 +81,7 @@ var matchMap = map[string]string{
 	"contains":        "@contains",
 	"libinjectionSQL": "@detectSQLi",
 	"libinjectionXSS": "@detectXSS",
+	"classifierSQL":   "@classifierDetectSQLi",
 	"gt":              "@gt",
 	"lt":              "@lt",
 	"gte":             "@ge",
