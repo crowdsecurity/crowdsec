@@ -2,6 +2,7 @@ package database
 
 import (
 	"fmt"
+	"net/netip"
 	"strconv"
 	"strings"
 	"time"
@@ -171,6 +172,42 @@ func handleAlertIPPredicates(rng csnet.Range, contains bool, predicates *[]predi
 	}
 }
 
+// alertSourceMatches matches the alerts by source, to find the ones that have no decision.
+// The source is stored as text: the networks that contain the address can be listed, but not
+// the addresses inside a range, so contains=false needs an exact match.
+func alertSourceMatches(value string, contains bool) (predicate.Alert, error) {
+	prefix, err := netip.ParsePrefix(value)
+	if err != nil {
+		addr, err := netip.ParseAddr(value)
+		if err != nil {
+			return nil, fmt.Errorf("invalid ip address or range '%s': %w", value, InvalidFilter)
+		}
+
+		addr = addr.Unmap()
+		prefix = netip.PrefixFrom(addr, addr.BitLen())
+	}
+
+	prefix = prefix.Masked()
+	ranges := []string{value, prefix.String()}
+
+	if contains {
+		for bits := range prefix.Bits() {
+			ranges = append(ranges, netip.PrefixFrom(prefix.Addr(), bits).Masked().String())
+		}
+	}
+
+	inRange := alert.And(alert.SourceScopeEQ(types.Range), alert.SourceValueIn(ranges...))
+
+	if !prefix.IsSingleIP() {
+		return inRange, nil
+	}
+
+	return alert.Or(
+		inRange,
+		alert.And(alert.SourceScopeEQ(types.Ip), alert.SourceValueIn(value, prefix.Addr().String())),
+	), nil
+}
+
 func handleIncludeCapiFilter(value string, predicates *[]predicate.Alert) error {
 	if value == "false" {
 		*predicates = append(*predicates, alert.And(
@@ -204,6 +241,8 @@ func alertPredicatesFromFilter(filter map[string][]string) ([]predicate.Alert, e
 		err               error
 		hasActiveDecision bool
 		rng               csnet.Range
+		address           string
+		ipPredicates      []predicate.Alert
 	)
 
 	contains := true
@@ -235,6 +274,8 @@ func alertPredicatesFromFilter(filter map[string][]string) ([]predicate.Alert, e
 			if err != nil {
 				return nil, err
 			}
+
+			address = value[0]
 		case "since", "created_before", "until":
 			if err := handleTimeFilters(param, value[0], &predicates); err != nil {
 				return nil, err
@@ -272,8 +313,17 @@ func alertPredicatesFromFilter(filter map[string][]string) ([]predicate.Alert, e
 		}
 	}
 
-	if err := handleAlertIPPredicates(rng, contains, &predicates); err != nil {
+	if err := handleAlertIPPredicates(rng, contains, &ipPredicates); err != nil {
 		return nil, err
+	}
+
+	if len(ipPredicates) > 0 {
+		source, err := alertSourceMatches(address, contains)
+		if err != nil {
+			return nil, err
+		}
+
+		predicates = append(predicates, alert.Or(alert.And(ipPredicates...), source))
 	}
 
 	return predicates, nil
