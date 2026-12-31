@@ -18,6 +18,8 @@ import (
 	"github.com/crowdsecurity/crowdsec/pkg/database/ent/alert"
 	"github.com/crowdsecurity/crowdsec/pkg/database/ent/allowlist"
 	"github.com/crowdsecurity/crowdsec/pkg/database/ent/allowlistitem"
+	"github.com/crowdsecurity/crowdsec/pkg/database/ent/botauthdirectory"
+	"github.com/crowdsecurity/crowdsec/pkg/database/ent/botauthkey"
 	"github.com/crowdsecurity/crowdsec/pkg/database/ent/bouncer"
 	"github.com/crowdsecurity/crowdsec/pkg/database/ent/configitem"
 	"github.com/crowdsecurity/crowdsec/pkg/database/ent/decision"
@@ -39,6 +41,10 @@ type Client struct {
 	AllowList *AllowListClient
 	// AllowListItem is the client for interacting with the AllowListItem builders.
 	AllowListItem *AllowListItemClient
+	// BotAuthDirectory is the client for interacting with the BotAuthDirectory builders.
+	BotAuthDirectory *BotAuthDirectoryClient
+	// BotAuthKey is the client for interacting with the BotAuthKey builders.
+	BotAuthKey *BotAuthKeyClient
 	// Bouncer is the client for interacting with the Bouncer builders.
 	Bouncer *BouncerClient
 	// ConfigItem is the client for interacting with the ConfigItem builders.
@@ -69,6 +75,8 @@ func (c *Client) init() {
 	c.Alert = NewAlertClient(c.config)
 	c.AllowList = NewAllowListClient(c.config)
 	c.AllowListItem = NewAllowListItemClient(c.config)
+	c.BotAuthDirectory = NewBotAuthDirectoryClient(c.config)
+	c.BotAuthKey = NewBotAuthKeyClient(c.config)
 	c.Bouncer = NewBouncerClient(c.config)
 	c.ConfigItem = NewConfigItemClient(c.config)
 	c.Decision = NewDecisionClient(c.config)
@@ -167,19 +175,21 @@ func (c *Client) Tx(ctx context.Context) (*Tx, error) {
 	cfg := c.config
 	cfg.driver = tx
 	return &Tx{
-		ctx:           ctx,
-		config:        cfg,
-		Alert:         NewAlertClient(cfg),
-		AllowList:     NewAllowListClient(cfg),
-		AllowListItem: NewAllowListItemClient(cfg),
-		Bouncer:       NewBouncerClient(cfg),
-		ConfigItem:    NewConfigItemClient(cfg),
-		Decision:      NewDecisionClient(cfg),
-		Event:         NewEventClient(cfg),
-		Lock:          NewLockClient(cfg),
-		Machine:       NewMachineClient(cfg),
-		Meta:          NewMetaClient(cfg),
-		Metric:        NewMetricClient(cfg),
+		ctx:              ctx,
+		config:           cfg,
+		Alert:            NewAlertClient(cfg),
+		AllowList:        NewAllowListClient(cfg),
+		AllowListItem:    NewAllowListItemClient(cfg),
+		BotAuthDirectory: NewBotAuthDirectoryClient(cfg),
+		BotAuthKey:       NewBotAuthKeyClient(cfg),
+		Bouncer:          NewBouncerClient(cfg),
+		ConfigItem:       NewConfigItemClient(cfg),
+		Decision:         NewDecisionClient(cfg),
+		Event:            NewEventClient(cfg),
+		Lock:             NewLockClient(cfg),
+		Machine:          NewMachineClient(cfg),
+		Meta:             NewMetaClient(cfg),
+		Metric:           NewMetricClient(cfg),
 	}, nil
 }
 
@@ -197,19 +207,21 @@ func (c *Client) BeginTx(ctx context.Context, opts *sql.TxOptions) (*Tx, error) 
 	cfg := c.config
 	cfg.driver = &txDriver{tx: tx, drv: c.driver}
 	return &Tx{
-		ctx:           ctx,
-		config:        cfg,
-		Alert:         NewAlertClient(cfg),
-		AllowList:     NewAllowListClient(cfg),
-		AllowListItem: NewAllowListItemClient(cfg),
-		Bouncer:       NewBouncerClient(cfg),
-		ConfigItem:    NewConfigItemClient(cfg),
-		Decision:      NewDecisionClient(cfg),
-		Event:         NewEventClient(cfg),
-		Lock:          NewLockClient(cfg),
-		Machine:       NewMachineClient(cfg),
-		Meta:          NewMetaClient(cfg),
-		Metric:        NewMetricClient(cfg),
+		ctx:              ctx,
+		config:           cfg,
+		Alert:            NewAlertClient(cfg),
+		AllowList:        NewAllowListClient(cfg),
+		AllowListItem:    NewAllowListItemClient(cfg),
+		BotAuthDirectory: NewBotAuthDirectoryClient(cfg),
+		BotAuthKey:       NewBotAuthKeyClient(cfg),
+		Bouncer:          NewBouncerClient(cfg),
+		ConfigItem:       NewConfigItemClient(cfg),
+		Decision:         NewDecisionClient(cfg),
+		Event:            NewEventClient(cfg),
+		Lock:             NewLockClient(cfg),
+		Machine:          NewMachineClient(cfg),
+		Meta:             NewMetaClient(cfg),
+		Metric:           NewMetricClient(cfg),
 	}, nil
 }
 
@@ -239,8 +251,9 @@ func (c *Client) Close() error {
 // In order to add hooks to a specific client, call: `client.Node.Use(...)`.
 func (c *Client) Use(hooks ...Hook) {
 	for _, n := range []interface{ Use(...Hook) }{
-		c.Alert, c.AllowList, c.AllowListItem, c.Bouncer, c.ConfigItem, c.Decision,
-		c.Event, c.Lock, c.Machine, c.Meta, c.Metric,
+		c.Alert, c.AllowList, c.AllowListItem, c.BotAuthDirectory, c.BotAuthKey,
+		c.Bouncer, c.ConfigItem, c.Decision, c.Event, c.Lock, c.Machine, c.Meta,
+		c.Metric,
 	} {
 		n.Use(hooks...)
 	}
@@ -250,8 +263,9 @@ func (c *Client) Use(hooks ...Hook) {
 // In order to add interceptors to a specific client, call: `client.Node.Intercept(...)`.
 func (c *Client) Intercept(interceptors ...Interceptor) {
 	for _, n := range []interface{ Intercept(...Interceptor) }{
-		c.Alert, c.AllowList, c.AllowListItem, c.Bouncer, c.ConfigItem, c.Decision,
-		c.Event, c.Lock, c.Machine, c.Meta, c.Metric,
+		c.Alert, c.AllowList, c.AllowListItem, c.BotAuthDirectory, c.BotAuthKey,
+		c.Bouncer, c.ConfigItem, c.Decision, c.Event, c.Lock, c.Machine, c.Meta,
+		c.Metric,
 	} {
 		n.Intercept(interceptors...)
 	}
@@ -266,6 +280,10 @@ func (c *Client) Mutate(ctx context.Context, m Mutation) (Value, error) {
 		return c.AllowList.mutate(ctx, m)
 	case *AllowListItemMutation:
 		return c.AllowListItem.mutate(ctx, m)
+	case *BotAuthDirectoryMutation:
+		return c.BotAuthDirectory.mutate(ctx, m)
+	case *BotAuthKeyMutation:
+		return c.BotAuthKey.mutate(ctx, m)
 	case *BouncerMutation:
 		return c.Bouncer.mutate(ctx, m)
 	case *ConfigItemMutation:
@@ -779,6 +797,304 @@ func (c *AllowListItemClient) mutate(ctx context.Context, m *AllowListItemMutati
 		return (&AllowListItemDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
 	default:
 		return nil, fmt.Errorf("ent: unknown AllowListItem mutation op: %q", m.Op())
+	}
+}
+
+// BotAuthDirectoryClient is a client for the BotAuthDirectory schema.
+type BotAuthDirectoryClient struct {
+	config
+}
+
+// NewBotAuthDirectoryClient returns a client for the BotAuthDirectory from the given config.
+func NewBotAuthDirectoryClient(c config) *BotAuthDirectoryClient {
+	return &BotAuthDirectoryClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `botauthdirectory.Hooks(f(g(h())))`.
+func (c *BotAuthDirectoryClient) Use(hooks ...Hook) {
+	c.hooks.BotAuthDirectory = append(c.hooks.BotAuthDirectory, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `botauthdirectory.Intercept(f(g(h())))`.
+func (c *BotAuthDirectoryClient) Intercept(interceptors ...Interceptor) {
+	c.inters.BotAuthDirectory = append(c.inters.BotAuthDirectory, interceptors...)
+}
+
+// Create returns a builder for creating a BotAuthDirectory entity.
+func (c *BotAuthDirectoryClient) Create() *BotAuthDirectoryCreate {
+	mutation := newBotAuthDirectoryMutation(c.config, OpCreate)
+	return &BotAuthDirectoryCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of BotAuthDirectory entities.
+func (c *BotAuthDirectoryClient) CreateBulk(builders ...*BotAuthDirectoryCreate) *BotAuthDirectoryCreateBulk {
+	return &BotAuthDirectoryCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *BotAuthDirectoryClient) MapCreateBulk(slice any, setFunc func(*BotAuthDirectoryCreate, int)) *BotAuthDirectoryCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &BotAuthDirectoryCreateBulk{err: fmt.Errorf("calling to BotAuthDirectoryClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*BotAuthDirectoryCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &BotAuthDirectoryCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for BotAuthDirectory.
+func (c *BotAuthDirectoryClient) Update() *BotAuthDirectoryUpdate {
+	mutation := newBotAuthDirectoryMutation(c.config, OpUpdate)
+	return &BotAuthDirectoryUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *BotAuthDirectoryClient) UpdateOne(_m *BotAuthDirectory) *BotAuthDirectoryUpdateOne {
+	mutation := newBotAuthDirectoryMutation(c.config, OpUpdateOne, withBotAuthDirectory(_m))
+	return &BotAuthDirectoryUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *BotAuthDirectoryClient) UpdateOneID(id int) *BotAuthDirectoryUpdateOne {
+	mutation := newBotAuthDirectoryMutation(c.config, OpUpdateOne, withBotAuthDirectoryID(id))
+	return &BotAuthDirectoryUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for BotAuthDirectory.
+func (c *BotAuthDirectoryClient) Delete() *BotAuthDirectoryDelete {
+	mutation := newBotAuthDirectoryMutation(c.config, OpDelete)
+	return &BotAuthDirectoryDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *BotAuthDirectoryClient) DeleteOne(_m *BotAuthDirectory) *BotAuthDirectoryDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *BotAuthDirectoryClient) DeleteOneID(id int) *BotAuthDirectoryDeleteOne {
+	builder := c.Delete().Where(botauthdirectory.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &BotAuthDirectoryDeleteOne{builder}
+}
+
+// Query returns a query builder for BotAuthDirectory.
+func (c *BotAuthDirectoryClient) Query() *BotAuthDirectoryQuery {
+	return &BotAuthDirectoryQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeBotAuthDirectory},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a BotAuthDirectory entity by its id.
+func (c *BotAuthDirectoryClient) Get(ctx context.Context, id int) (*BotAuthDirectory, error) {
+	return c.Query().Where(botauthdirectory.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *BotAuthDirectoryClient) GetX(ctx context.Context, id int) *BotAuthDirectory {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// QueryKeys queries the keys edge of a BotAuthDirectory.
+func (c *BotAuthDirectoryClient) QueryKeys(_m *BotAuthDirectory) *BotAuthKeyQuery {
+	query := (&BotAuthKeyClient{config: c.config}).Query()
+	query.path = func(context.Context) (fromV *sql.Selector, _ error) {
+		id := _m.ID
+		step := sqlgraph.NewStep(
+			sqlgraph.From(botauthdirectory.Table, botauthdirectory.FieldID, id),
+			sqlgraph.To(botauthkey.Table, botauthkey.FieldID),
+			sqlgraph.Edge(sqlgraph.O2M, false, botauthdirectory.KeysTable, botauthdirectory.KeysColumn),
+		)
+		fromV = sqlgraph.Neighbors(_m.driver.Dialect(), step)
+		return fromV, nil
+	}
+	return query
+}
+
+// Hooks returns the client hooks.
+func (c *BotAuthDirectoryClient) Hooks() []Hook {
+	return c.hooks.BotAuthDirectory
+}
+
+// Interceptors returns the client interceptors.
+func (c *BotAuthDirectoryClient) Interceptors() []Interceptor {
+	return c.inters.BotAuthDirectory
+}
+
+func (c *BotAuthDirectoryClient) mutate(ctx context.Context, m *BotAuthDirectoryMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&BotAuthDirectoryCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&BotAuthDirectoryUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&BotAuthDirectoryUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&BotAuthDirectoryDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown BotAuthDirectory mutation op: %q", m.Op())
+	}
+}
+
+// BotAuthKeyClient is a client for the BotAuthKey schema.
+type BotAuthKeyClient struct {
+	config
+}
+
+// NewBotAuthKeyClient returns a client for the BotAuthKey from the given config.
+func NewBotAuthKeyClient(c config) *BotAuthKeyClient {
+	return &BotAuthKeyClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `botauthkey.Hooks(f(g(h())))`.
+func (c *BotAuthKeyClient) Use(hooks ...Hook) {
+	c.hooks.BotAuthKey = append(c.hooks.BotAuthKey, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `botauthkey.Intercept(f(g(h())))`.
+func (c *BotAuthKeyClient) Intercept(interceptors ...Interceptor) {
+	c.inters.BotAuthKey = append(c.inters.BotAuthKey, interceptors...)
+}
+
+// Create returns a builder for creating a BotAuthKey entity.
+func (c *BotAuthKeyClient) Create() *BotAuthKeyCreate {
+	mutation := newBotAuthKeyMutation(c.config, OpCreate)
+	return &BotAuthKeyCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of BotAuthKey entities.
+func (c *BotAuthKeyClient) CreateBulk(builders ...*BotAuthKeyCreate) *BotAuthKeyCreateBulk {
+	return &BotAuthKeyCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *BotAuthKeyClient) MapCreateBulk(slice any, setFunc func(*BotAuthKeyCreate, int)) *BotAuthKeyCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &BotAuthKeyCreateBulk{err: fmt.Errorf("calling to BotAuthKeyClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*BotAuthKeyCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &BotAuthKeyCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for BotAuthKey.
+func (c *BotAuthKeyClient) Update() *BotAuthKeyUpdate {
+	mutation := newBotAuthKeyMutation(c.config, OpUpdate)
+	return &BotAuthKeyUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *BotAuthKeyClient) UpdateOne(_m *BotAuthKey) *BotAuthKeyUpdateOne {
+	mutation := newBotAuthKeyMutation(c.config, OpUpdateOne, withBotAuthKey(_m))
+	return &BotAuthKeyUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *BotAuthKeyClient) UpdateOneID(id int) *BotAuthKeyUpdateOne {
+	mutation := newBotAuthKeyMutation(c.config, OpUpdateOne, withBotAuthKeyID(id))
+	return &BotAuthKeyUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for BotAuthKey.
+func (c *BotAuthKeyClient) Delete() *BotAuthKeyDelete {
+	mutation := newBotAuthKeyMutation(c.config, OpDelete)
+	return &BotAuthKeyDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *BotAuthKeyClient) DeleteOne(_m *BotAuthKey) *BotAuthKeyDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *BotAuthKeyClient) DeleteOneID(id int) *BotAuthKeyDeleteOne {
+	builder := c.Delete().Where(botauthkey.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &BotAuthKeyDeleteOne{builder}
+}
+
+// Query returns a query builder for BotAuthKey.
+func (c *BotAuthKeyClient) Query() *BotAuthKeyQuery {
+	return &BotAuthKeyQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeBotAuthKey},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a BotAuthKey entity by its id.
+func (c *BotAuthKeyClient) Get(ctx context.Context, id int) (*BotAuthKey, error) {
+	return c.Query().Where(botauthkey.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *BotAuthKeyClient) GetX(ctx context.Context, id int) *BotAuthKey {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// QueryDirectory queries the directory edge of a BotAuthKey.
+func (c *BotAuthKeyClient) QueryDirectory(_m *BotAuthKey) *BotAuthDirectoryQuery {
+	query := (&BotAuthDirectoryClient{config: c.config}).Query()
+	query.path = func(context.Context) (fromV *sql.Selector, _ error) {
+		id := _m.ID
+		step := sqlgraph.NewStep(
+			sqlgraph.From(botauthkey.Table, botauthkey.FieldID, id),
+			sqlgraph.To(botauthdirectory.Table, botauthdirectory.FieldID),
+			sqlgraph.Edge(sqlgraph.M2O, true, botauthkey.DirectoryTable, botauthkey.DirectoryColumn),
+		)
+		fromV = sqlgraph.Neighbors(_m.driver.Dialect(), step)
+		return fromV, nil
+	}
+	return query
+}
+
+// Hooks returns the client hooks.
+func (c *BotAuthKeyClient) Hooks() []Hook {
+	return c.hooks.BotAuthKey
+}
+
+// Interceptors returns the client interceptors.
+func (c *BotAuthKeyClient) Interceptors() []Interceptor {
+	return c.inters.BotAuthKey
+}
+
+func (c *BotAuthKeyClient) mutate(ctx context.Context, m *BotAuthKeyMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&BotAuthKeyCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&BotAuthKeyUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&BotAuthKeyUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&BotAuthKeyDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown BotAuthKey mutation op: %q", m.Op())
 	}
 }
 
@@ -1913,11 +2229,11 @@ func (c *MetricClient) mutate(ctx context.Context, m *MetricMutation) (Value, er
 // hooks and interceptors per client, for fast access.
 type (
 	hooks struct {
-		Alert, AllowList, AllowListItem, Bouncer, ConfigItem, Decision, Event, Lock,
-		Machine, Meta, Metric []ent.Hook
+		Alert, AllowList, AllowListItem, BotAuthDirectory, BotAuthKey, Bouncer,
+		ConfigItem, Decision, Event, Lock, Machine, Meta, Metric []ent.Hook
 	}
 	inters struct {
-		Alert, AllowList, AllowListItem, Bouncer, ConfigItem, Decision, Event, Lock,
-		Machine, Meta, Metric []ent.Interceptor
+		Alert, AllowList, AllowListItem, BotAuthDirectory, BotAuthKey, Bouncer,
+		ConfigItem, Decision, Event, Lock, Machine, Meta, Metric []ent.Interceptor
 	}
 )

@@ -877,6 +877,45 @@ paths:
           description: "400 response"
           schema:
             $ref: "#/definitions/ErrorResponse"
+  /botauth:
+    get:
+      description: List Web Bot Auth key directories
+      summary: getBotAuthDirectories
+      tags:
+        - watchers
+      operationId: getBotAuthDirectories
+      produces:
+        - application/json
+      parameters:
+        - name: usable_only
+          in: query
+          required: false
+          type: boolean
+          description: 'if true, return only the keys usable now, without fetch status or warnings'
+        - name: If-None-Match
+          in: header
+          required: false
+          type: string
+          description: 'ETag of a previous response'
+      responses:
+        '200':
+          description: successful operation
+          schema:
+            $ref: '#/definitions/BotAuthDirectories'
+          headers:
+            ETag:
+              type: string
+        '304':
+          description: not modified since the ETag in If-None-Match
+          headers:
+            ETag:
+              type: string
+        '401':
+          description: "401 response"
+          schema:
+            $ref: "#/definitions/ErrorResponse"
+      security:
+      - JWTAuthorizer: []
 definitions:
   WatcherRegistrationRequest:
     title: WatcherRegistrationRequest
@@ -1491,6 +1530,106 @@ definitions:
         description: Per-target allowlist membership results
     required:
       - results
+  BotAuthDirectories:
+    title: BotAuthDirectories
+    type: array
+    items:
+      $ref: '#/definitions/BotAuthDirectory'
+  BotAuthDirectory:
+    title: BotAuthDirectory
+    description: 'A Web Bot Auth key directory. With usable_only, the fetch status, timestamps and warnings are omitted.'
+    type: object
+    required:
+      - name
+      - url
+      - require_signed_directory
+      - keys
+    properties:
+      name:
+        type: string
+      url:
+        type: string
+        description: normalized directory URL
+      labels:
+        type: array
+        items:
+          type: string
+      description:
+        type: string
+      origin:
+        type: string
+        description: 'who registered the entry: cscli, console or capi'
+      require_signed_directory:
+        type: boolean
+        description: only keys covered by a valid directory signature are usable
+      created_at:
+        type: string
+        format: date-time
+        x-nullable: true
+      updated_at:
+        type: string
+        format: date-time
+        x-nullable: true
+      expires_at:
+        type: string
+        format: date-time
+        x-nullable: true
+        description: the entry is ignored after this date
+      last_fetch_at:
+        type: string
+        format: date-time
+        x-nullable: true
+      last_success_at:
+        type: string
+        format: date-time
+        x-nullable: true
+      last_error:
+        type: string
+      next_refresh_at:
+        type: string
+        format: date-time
+        x-nullable: true
+      warnings:
+        type: array
+        x-omitempty: true
+        items:
+          type: string
+      keys:
+        type: array
+        items:
+          $ref: '#/definitions/BotAuthKey'
+  BotAuthKey:
+    title: BotAuthKey
+    type: object
+    required:
+      - thumbprint
+      - jwk
+      - directory_signed
+      - supported
+    properties:
+      thumbprint:
+        type: string
+        description: JWK thumbprint (RFC 7638)
+      nbf:
+        type: integer
+        format: int64
+        x-nullable: true
+        description: JWK nbf as published, not converted
+      exp:
+        type: integer
+        format: int64
+        x-nullable: true
+        description: JWK exp as published, not converted
+      jwk:
+        type: object
+        additionalProperties: true
+        description: the public JWK
+      directory_signed:
+        type: boolean
+        description: covered by a valid directory signature
+      supported:
+        type: boolean
+        description: the key type and algorithm can be verified
   ErrorResponse:
     type: "object"
     required:

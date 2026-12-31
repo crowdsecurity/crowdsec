@@ -8,6 +8,7 @@ import (
 	"github.com/crowdsecurity/crowdsec/pkg/database/ent/alert"
 	"github.com/crowdsecurity/crowdsec/pkg/database/ent/allowlist"
 	"github.com/crowdsecurity/crowdsec/pkg/database/ent/allowlistitem"
+	"github.com/crowdsecurity/crowdsec/pkg/database/ent/botauthdirectory"
 	"github.com/crowdsecurity/crowdsec/pkg/database/ent/bouncer"
 	"github.com/crowdsecurity/crowdsec/pkg/database/ent/configitem"
 	"github.com/crowdsecurity/crowdsec/pkg/database/ent/decision"
@@ -82,6 +83,30 @@ func init() {
 	allowlistitem.DefaultUpdatedAt = allowlistitemDescUpdatedAt.Default.(func() time.Time)
 	// allowlistitem.UpdateDefaultUpdatedAt holds the default value on update for the updated_at field.
 	allowlistitem.UpdateDefaultUpdatedAt = allowlistitemDescUpdatedAt.UpdateDefault.(func() time.Time)
+	botauthdirectoryFields := schema.BotAuthDirectory{}.Fields()
+	_ = botauthdirectoryFields
+	// botauthdirectoryDescCreatedAt is the schema descriptor for created_at field.
+	botauthdirectoryDescCreatedAt := botauthdirectoryFields[0].Descriptor()
+	// botauthdirectory.DefaultCreatedAt holds the default value on creation for the created_at field.
+	botauthdirectory.DefaultCreatedAt = botauthdirectoryDescCreatedAt.Default.(func() time.Time)
+	// botauthdirectoryDescUpdatedAt is the schema descriptor for updated_at field.
+	botauthdirectoryDescUpdatedAt := botauthdirectoryFields[1].Descriptor()
+	// botauthdirectory.DefaultUpdatedAt holds the default value on creation for the updated_at field.
+	botauthdirectory.DefaultUpdatedAt = botauthdirectoryDescUpdatedAt.Default.(func() time.Time)
+	// botauthdirectory.UpdateDefaultUpdatedAt holds the default value on update for the updated_at field.
+	botauthdirectory.UpdateDefaultUpdatedAt = botauthdirectoryDescUpdatedAt.UpdateDefault.(func() time.Time)
+	// botauthdirectoryDescOrigin is the schema descriptor for origin field.
+	botauthdirectoryDescOrigin := botauthdirectoryFields[6].Descriptor()
+	// botauthdirectory.DefaultOrigin holds the default value on creation for the origin field.
+	botauthdirectory.DefaultOrigin = botauthdirectoryDescOrigin.Default.(string)
+	// botauthdirectoryDescRequireSignedDirectory is the schema descriptor for require_signed_directory field.
+	botauthdirectoryDescRequireSignedDirectory := botauthdirectoryFields[7].Descriptor()
+	// botauthdirectory.DefaultRequireSignedDirectory holds the default value on creation for the require_signed_directory field.
+	botauthdirectory.DefaultRequireSignedDirectory = botauthdirectoryDescRequireSignedDirectory.Default.(bool)
+	// botauthdirectoryDescNextRefreshAt is the schema descriptor for next_refresh_at field.
+	botauthdirectoryDescNextRefreshAt := botauthdirectoryFields[12].Descriptor()
+	// botauthdirectory.DefaultNextRefreshAt holds the default value on creation for the next_refresh_at field.
+	botauthdirectory.DefaultNextRefreshAt = botauthdirectoryDescNextRefreshAt.Default.(func() time.Time)
 	bouncerFields := schema.Bouncer{}.Fields()
 	_ = bouncerFields
 	// bouncerDescCreatedAt is the schema descriptor for created_at field.

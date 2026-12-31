@@ -45,6 +45,30 @@ func (f AllowListItemFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Valu
 	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.AllowListItemMutation", m)
 }
 
+// The BotAuthDirectoryFunc type is an adapter to allow the use of ordinary
+// function as BotAuthDirectory mutator.
+type BotAuthDirectoryFunc func(context.Context, *ent.BotAuthDirectoryMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f BotAuthDirectoryFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.BotAuthDirectoryMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.BotAuthDirectoryMutation", m)
+}
+
+// The BotAuthKeyFunc type is an adapter to allow the use of ordinary
+// function as BotAuthKey mutator.
+type BotAuthKeyFunc func(context.Context, *ent.BotAuthKeyMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f BotAuthKeyFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.BotAuthKeyMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.BotAuthKeyMutation", m)
+}
+
 // The BouncerFunc type is an adapter to allow the use of ordinary
 // function as Bouncer mutator.
 type BouncerFunc func(context.Context, *ent.BouncerMutation) (ent.Value, error)
