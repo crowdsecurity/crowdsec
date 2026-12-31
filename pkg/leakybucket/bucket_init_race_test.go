@@ -29,7 +29,7 @@ func (g *initGate) OnBucketInit(_ *BucketFactory) error {
 	return nil
 }
 
-// With buckets_routines > 1, several buckets can be initialised at the same time.
+// With buckets_routines > 1, several buckets can be initialized at the same time.
 //
 // A lazily created expression cache is only racy until its first use in the process: this file
 // must sort before the other tests using distinct or cancel_on, and -count=N won't help.
