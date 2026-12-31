@@ -645,3 +645,36 @@ func TestNewParsedRequestFromRequestMalformedURI(t *testing.T) {
 		})
 	}
 }
+
+func TestNewParsedRequestFromRequestDuplicateContentType(t *testing.T) {
+	logger := log.WithField("test", "duplicate-content-type")
+
+	tests := []struct {
+		name         string
+		uri          string
+		contentTypes []string
+		wantKinds    []string
+	}{
+		{name: "no header", uri: "/", wantKinds: []string{}},
+		{name: "single header", uri: "/", contentTypes: []string{"application/json"}, wantKinds: []string{}},
+		{name: "comma in a single header", uri: "/", contentTypes: []string{`multipart/form-data; boundary="a,b"`}, wantKinds: []string{}},
+		{name: "different values", uri: "/", contentTypes: []string{"text/plain", "application/json"}, wantKinds: []string{"duplicate_content_type"}},
+		{name: "identical values", uri: "/", contentTypes: []string{"application/json", "application/json"}, wantKinds: []string{"duplicate_content_type"}},
+		{name: "empty first value", uri: "/", contentTypes: []string{"", "application/json"}, wantKinds: []string{"duplicate_content_type"}},
+		{name: "reported along with a malformed URI", uri: "/%zz", contentTypes: []string{"text/plain", "application/json"}, wantKinds: []string{"malformed_uri", "duplicate_content_type"}},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			r := makeTestRequest(t, nil)
+			r.Header.Set(URIHeaderName, test.uri)
+			for _, ct := range test.contentTypes {
+				r.Header.Add("Content-Type", ct)
+			}
+
+			parsed, err := NewParsedRequestFromRequest(r, logger, BodySettings{})
+			require.NoError(t, err)
+			require.Equal(t, test.wantKinds, parsed.ProtocolErrorKinds())
+		})
+	}
+}

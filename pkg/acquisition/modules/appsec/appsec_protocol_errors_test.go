@@ -1,11 +1,13 @@
 package appsecacquisition
 
 import (
+	"bytes"
 	"net/http"
 	"net/url"
 	"strings"
 	"testing"
 
+	log "github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/require"
 
 	"github.com/crowdsecurity/crowdsec/pkg/appsec"
@@ -582,6 +584,90 @@ func TestAppsecProtocolErrorInvalidMultipart(t *testing.T) {
 			input_request: multipartRequest(badPartHeader + multipartField + multipartEnd),
 			output_asserts: func(events []pipeline.Event, responses []appsec.AppsecTempResponse, _ appsec.BodyResponse, _ int) {
 				requireInvalidMultipartDropped(t, events, responses)
+			},
+		},
+	}
+
+	runTests(t, tests)
+}
+
+// duplicateContentTypeRequest is parsed from an HTTP request, as that is where the error is detected.
+func duplicateContentTypeRequest(t *testing.T, uri string) appsec.ParsedRequest {
+	t.Helper()
+
+	r, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "/", bytes.NewBufferString("foo=MALICIOUS"))
+	require.NoError(t, err)
+
+	r.RemoteAddr = "127.0.0.1:1234"
+	r.Header.Set(appsec.IPHeaderName, "1.2.3.4")
+	r.Header.Set(appsec.URIHeaderName, uri)
+	r.Header.Set(appsec.VerbHeaderName, http.MethodPost)
+	r.Header.Set(appsec.HostHeaderName, "example.com")
+	r.Header.Add("Content-Type", "application/x-www-form-urlencoded")
+	r.Header.Add("Content-Type", "text/plain")
+
+	parsed, err := appsec.NewParsedRequestFromRequest(r, log.WithField("test", t.Name()), appsec.BodySettings{})
+	require.NoError(t, err)
+
+	return parsed
+}
+
+func TestAppsecProtocolErrorDuplicateContentType(t *testing.T) {
+	const reason = "protocol error: duplicate_content_type"
+
+	allow := []appsec.Hook{
+		{Filter: "ProtocolErrorDuplicateContentType in ProtocolErrors", Apply: []string{"AllowProtocolError(ProtocolErrorDuplicateContentType)"}},
+	}
+
+	requireDroppedFor := func(t *testing.T, reason string, events []pipeline.Event, responses []appsec.AppsecTempResponse) {
+		t.Helper()
+
+		require.Len(t, responses, 1)
+		require.True(t, responses[0].InBandInterrupt)
+		require.Equal(t, appsec.BanRemediation, responses[0].Action)
+		require.Len(t, events, 3)
+
+		for _, evt := range events[1:] {
+			require.Equal(t, reason, evt.Parsed["appsec_drop_reason"])
+			// Only the synthetic drop "rule", rule1 never ran.
+			require.Len(t, evt.Appsec.MatchedRules, 1)
+			require.Equal(t, reason, evt.Appsec.MatchedRules[0]["name"])
+		}
+	}
+
+	tests := []appsecRuleTest{
+		{
+			name:             "dropped by default in both bands, before rules run",
+			expected_load_ok: true,
+			inband_rules:     multipartFieldRule,
+			input_request:    duplicateContentTypeRequest(t, "/"),
+			output_asserts: func(events []pipeline.Event, responses []appsec.AppsecTempResponse, _ appsec.BodyResponse, statusCode int) {
+				requireDroppedFor(t, reason, events, responses)
+				require.Equal(t, http.StatusForbidden, statusCode)
+			},
+		},
+		{
+			name:             "allowed in pre_eval goes through WAF evaluation",
+			expected_load_ok: true,
+			inband_rules:     multipartFieldRule,
+			pre_eval:         allow,
+			input_request:    duplicateContentTypeRequest(t, "/"),
+			output_asserts: func(events []pipeline.Event, responses []appsec.AppsecTempResponse, _ appsec.BodyResponse, _ int) {
+				require.Len(t, responses, 1)
+				require.True(t, responses[0].InBandInterrupt)
+				require.Len(t, events, 2)
+				require.Empty(t, events[1].Parsed["appsec_drop_reason"])
+				require.Equal(t, "test-rule", events[1].Appsec.MatchedRules[0]["msg"])
+			},
+		},
+		{
+			name:             "allowing it does not allow a malformed URI in the same request",
+			expected_load_ok: true,
+			inband_rules:     multipartFieldRule,
+			pre_eval:         allow,
+			input_request:    duplicateContentTypeRequest(t, "/%zz"),
+			output_asserts: func(events []pipeline.Event, responses []appsec.AppsecTempResponse, _ appsec.BodyResponse, _ int) {
+				requireDroppedFor(t, "protocol error: malformed_uri", events, responses)
 			},
 		},
 	}
