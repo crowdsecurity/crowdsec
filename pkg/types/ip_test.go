@@ -3,8 +3,11 @@ package types
 import (
 	"math"
 	"net"
+	"net/netip"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestIP2Int(t *testing.T) {
@@ -222,5 +225,35 @@ func TestAdd2Int(t *testing.T) {
 				t.Fatalf("%d unexpected end sfx %d != %d", idx, end_sfx, test.exp_end_sfx)
 			}
 		}
+	}
+}
+
+func TestNetworkStarts(t *testing.T) {
+	// include the boundaries of the int64 encoding
+	for _, ip := range []string{
+		"0.0.0.0", "1.2.3.4", "127.255.255.255", "128.0.0.0", "255.255.255.255",
+		"0:0:0:0:1::", "2001:db8:1:2:3:4:5:6", "7fff:ffff:ffff:ffff::1", "8000::", "8000:0:0:1::",
+		"ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+	} {
+		t.Run(ip, func(t *testing.T) {
+			addr := netip.MustParseAddr(ip)
+
+			size, start, _, _, _, err := Addr2Ints(ip)
+			require.NoError(t, err)
+
+			starts := NetworkStarts(size, start)
+
+			var want []int64
+
+			for bits := range addr.BitLen() + 1 {
+				_, start, _, _, _, err := Addr2Ints(netip.PrefixFrom(addr, bits).Masked().String())
+				require.NoError(t, err)
+
+				want = append(want, start)
+			}
+
+			require.Subset(t, starts, want)
+			require.Subset(t, want, starts)
+		})
 	}
 }
