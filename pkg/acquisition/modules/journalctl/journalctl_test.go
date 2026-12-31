@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -139,12 +140,18 @@ func TestStreaming(t *testing.T) {
 	cstest.SkipOnWindows(t)
 
 	ctx := t.Context()
+	// The Python fixture must flush its output before it sleeps in follow mode.
+	t.Setenv("PYTHONUNBUFFERED", "1")
+	fixture := os.Getenv("USE_SYSTEM_JOURNALCTL") == ""
 
-	tests := []struct {
+	type streamCase struct {
 		config    string
 		wantErr   string
 		wantLines int
-	}{
+		follow    bool
+	}
+
+	tests := []streamCase{
 		{
 			config: `
 source: journalctl
@@ -154,10 +161,21 @@ journalctl_filter:
 			wantLines: 14,
 		},
 	}
+	if fixture {
+		tests = append(tests, streamCase{
+			config: `
+source: journalctl
+mode: tail
+journalctl_filter:
+ - _SYSTEMD_UNIT=ssh.service`,
+			wantLines: 14,
+			follow:    true,
+		})
+	}
 	for idx, ts := range tests {
 		t.Run(strconv.Itoa(idx), func(t *testing.T) {
-			// not shadowing ctx: the zombie check at the end needs a context that
-			// is still alive after the stream has been stopped
+			pidFile := filepath.Join(t.TempDir(), "journalctl.pid")
+			t.Setenv("CROWDSEC_TEST_JOURNALCTL_PID_FILE", pidFile)
 			streamCtx, cancel := context.WithCancel(ctx)
 			out := make(chan pipeline.Event)
 			j := Source{}
@@ -170,6 +188,7 @@ journalctl_filter:
 			var (
 				wg         sync.WaitGroup
 				extraLines int
+				process    *os.Process
 			)
 
 			if ts.wantLines != 0 {
@@ -178,7 +197,7 @@ journalctl_filter:
 					// j.Stream() would never return
 					defer cancel()
 
-					// consuming every line lets journalctl exit on its own
+					// In cat mode the fixture exits after writing all lines.
 					for i := range ts.wantLines {
 						select {
 						case <-out:
@@ -196,6 +215,14 @@ journalctl_filter:
 						case <-out:
 							extraLines++
 						case <-time.After(quietPeriod):
+							if ts.follow {
+								// Keep the same handle across cancellation to avoid PID reuse where supported.
+								var findErr error
+								process, findErr = findJournalctl(pidFile)
+								if assert.NoError(t, findErr) {
+									assert.NoError(t, process.Signal(syscall.Signal(0)), "journalctl exited before cancellation")
+								}
+							}
 							return
 						}
 					}
@@ -217,12 +244,38 @@ journalctl_filter:
 
 			cancel()
 
-			// streamCtx is canceled by now, and running pgrep with it would make
-			// it return nothing and the check below always pass
-			output, _ := exec.CommandContext(ctx, "pgrep", "-x", "journalctl").CombinedOutput()
-			assert.Empty(t, output, "zombie journalctl process detected!")
+			if fixture {
+				if !ts.follow {
+					process, err = findJournalctl(pidFile)
+					require.NoError(t, err)
+				}
+				require.NotNil(t, process)
+				defer func() { _ = process.Release() }()
+				require.ErrorIs(t, process.Signal(syscall.Signal(0)), os.ErrProcessDone)
+				return
+			}
+
+			cmd := exec.CommandContext(ctx, "pgrep", "-P", strconv.Itoa(os.Getpid()), "-x", "journalctl")
+			output, err := cmd.CombinedOutput()
+			var exitErr *exec.ExitError
+			require.ErrorAs(t, err, &exitErr, "unexpected child process: %s", output)
+			require.Equal(t, 1, exitErr.ExitCode(), "%s", output)
 		})
 	}
+}
+
+func findJournalctl(pidFile string) (*os.Process, error) {
+	data, err := os.ReadFile(pidFile)
+	if err != nil {
+		return nil, err
+	}
+
+	pid, err := strconv.Atoi(string(data))
+	if err != nil {
+		return nil, err
+	}
+
+	return os.FindProcess(pid)
 }
 
 func TestMain(m *testing.M) {
