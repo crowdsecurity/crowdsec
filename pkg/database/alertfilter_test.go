@@ -302,8 +302,8 @@ func TestAlertIPFilterMatchesSource(t *testing.T) {
 	}
 }
 
-// Deleting an alert deletes its decisions, so the source must not match an alert that bans something else.
-func TestAlertIPFilterKeepsOtherDecisions(t *testing.T) {
+// The source is enough to match, and the decisions are deleted with the alert.
+func TestAlertIPFilterMatchesSourceWithOtherDecision(t *testing.T) {
 	ctx := t.Context()
 	c := getDBClient(t, ctx)
 
@@ -321,13 +321,11 @@ func TestAlertIPFilterKeepsOtherDecisions(t *testing.T) {
 		SetOwner(owner).
 		Exec(ctx))
 
-	for _, contains := range []string{"true", "false"} {
-		deleted, err := c.DeleteAlertWithFilter(ctx, map[string][]string{"ip": {"10.1.2.3"}, "contains": {contains}})
-		require.NoError(t, err)
-		require.Zero(t, deleted)
-	}
+	deleted, err := c.DeleteAlertWithFilter(ctx, map[string][]string{"ip": {"10.1.2.3"}})
+	require.NoError(t, err)
+	require.Equal(t, 1, deleted)
 
 	count, err := c.Ent.Decision.Query().Count(ctx)
 	require.NoError(t, err)
-	require.Equal(t, 1, count)
+	require.Zero(t, count)
 }

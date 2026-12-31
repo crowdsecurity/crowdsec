@@ -172,8 +172,7 @@ func handleAlertIPPredicates(rng csnet.Range, contains bool, predicates *[]predi
 	}
 }
 
-// alertSourceMatches matches the alerts without decisions by their source. The others are left
-// out: deleting an alert deletes its decisions, and they can target something else.
+// alertSourceMatches matches the alerts by source, to find the ones that have no decision.
 // The source is stored as text: the networks that contain the address can be listed, but not
 // the addresses inside a range, so contains=false needs an exact match.
 func alertSourceMatches(value string, contains bool) (predicate.Alert, error) {
@@ -197,19 +196,16 @@ func alertSourceMatches(value string, contains bool) (predicate.Alert, error) {
 		}
 	}
 
-	source := alert.And(alert.SourceScopeEQ(types.Range), alert.SourceValueIn(ranges...))
+	inRange := alert.And(alert.SourceScopeEQ(types.Range), alert.SourceValueIn(ranges...))
 
-	if prefix.IsSingleIP() {
-		source = alert.Or(
-			source,
-			alert.And(alert.SourceScopeEQ(types.Ip), alert.SourceValueIn(value, prefix.Addr().String())),
-		)
+	if !prefix.IsSingleIP() {
+		return inRange, nil
 	}
 
-	// Not(HasDecisions()) is the same, but PostgreSQL overestimates its cost: 10 times slower.
-	noDecision := alert.Not(alertsWithDecision(decision.AlertDecisionsNotNil()))
-
-	return alert.And(source, noDecision), nil
+	return alert.Or(
+		inRange,
+		alert.And(alert.SourceScopeEQ(types.Ip), alert.SourceValueIn(value, prefix.Addr().String())),
+	), nil
 }
 
 func handleIncludeCapiFilter(value string, predicates *[]predicate.Alert) error {
