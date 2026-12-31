@@ -501,6 +501,16 @@ func TestDeleteAlertByID(t *testing.T) {
 	lapi.router.ServeHTTP(w, req)
 	assert.Equal(t, http.StatusOK, w.Code)
 	assert.JSONEq(t, `{"nbDeleted":"1"}`, w.Body.String())
+
+	// Deleting it again: the alert is gone
+	w = httptest.NewRecorder()
+	req, err = http.NewRequestWithContext(ctx, http.MethodDelete, "/v1/alerts/1", strings.NewReader(""))
+	require.NoError(t, err)
+	AddAuthHeaders(req, lapi.loginResp)
+	req.RemoteAddr = "127.0.0.1:4242"
+	lapi.router.ServeHTTP(w, req)
+	require.Equal(t, http.StatusNotFound, w.Code)
+	require.JSONEq(t, `{"message":"object not found"}`, w.Body.String())
 }
 
 func TestDeleteAlertTrustedIPS(t *testing.T) {
