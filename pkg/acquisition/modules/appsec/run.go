@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"time"
 
 	"gopkg.in/tomb.v2"
 
@@ -18,6 +19,21 @@ import (
 	"github.com/crowdsecurity/crowdsec/pkg/csnet"
 	"github.com/crowdsecurity/crowdsec/pkg/pipeline"
 )
+
+// Bound the HTTP grace period so reload cannot wait indefinitely on a client.
+const appsecShutdownTimeout = 5 * time.Second
+
+func (w *Source) shutdownHTTPServer(ctx context.Context, timeout time.Duration) error {
+	// Acquisition may already be canceled, but active connections need a grace period.
+	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+	defer cancel()
+
+	if err := w.server.Shutdown(shutdownCtx); err != nil {
+		return errors.Join(err, w.server.Close())
+	}
+
+	return nil
+}
 
 func (w *Source) listenAndServe(ctx context.Context, t *tomb.Tomb) error {
 	w.logger.Infof("%d appsec runner to start", len(w.AppsecRunners))
@@ -101,7 +117,7 @@ func (w *Source) listenAndServe(ctx context.Context, t *tomb.Tomb) error {
 		// xx let's clean up the appsec runners :)
 		appsec.AppsecRulesDetails = make(map[int]appsec.RulesDetails)
 
-		if err := w.server.Shutdown(ctx); err != nil {
+		if err := w.shutdownHTTPServer(ctx, appsecShutdownTimeout); err != nil {
 			w.logger.Errorf("Error shutting down Appsec server: %s", err.Error())
 		}
 
@@ -124,6 +140,8 @@ func (w *Source) listenAndServe(ctx context.Context, t *tomb.Tomb) error {
 }
 
 func (w *Source) StreamingAcquisition(ctx context.Context, out chan pipeline.Event, t *tomb.Tomb) error {
+	w.shutdown = t.Dying()
+
 	lapiClient, err := apiclient.GetLAPIClient()
 	if err != nil {
 		return fmt.Errorf("unable to get authenticated LAPI client: %w", err)
