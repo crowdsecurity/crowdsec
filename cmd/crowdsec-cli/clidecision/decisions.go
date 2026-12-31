@@ -32,7 +32,7 @@ type cliDecisions struct {
 	cfg    csconfig.Getter
 }
 
-func (cli *cliDecisions) decisionsToTable(alerts *models.GetAlertsResponse, printMachine bool) error {
+func (cli *cliDecisions) decisionsToTable(alerts *models.GetAlertsResponse, printMachine bool, splitOrigins bool) error {
 	// here we cheat a bit: to make it more readable for the user, we dedup some entries
 	spamLimit := make(map[string]bool)
 	skipped := 0
@@ -43,6 +43,10 @@ func (cli *cliDecisions) decisionsToTable(alerts *models.GetAlertsResponse, prin
 
 		for _, decisionItem := range alertItem.Decisions {
 			spamKey := fmt.Sprintf("%t:%s:%s:%s", *decisionItem.Simulated, *decisionItem.Type, *decisionItem.Scope, *decisionItem.Value)
+			if splitOrigins {
+				spamKey = *decisionItem.Origin + ":" + spamKey
+			}
+
 			if _, ok := spamLimit[spamKey]; ok {
 				skipped++
 				continue
@@ -192,6 +196,12 @@ func (cli *cliDecisions) list(ctx context.Context, filter apiclient.AlertsListOp
 		*filter.Limit = 0
 	}
 
+	// The limit still applies here: it only counts the alerts that match the IP.
+	byIP := filter.IPEquals != ""
+	if byIP {
+		filter.IncludeCAPI = new(true)
+	}
+
 	if contained != nil && *contained {
 		filter.Contains = new(bool)
 	}
@@ -201,7 +211,13 @@ func (cli *cliDecisions) list(ctx context.Context, filter apiclient.AlertsListOp
 		return fmt.Errorf("unable to retrieve decisions: %w", err)
 	}
 
-	err = cli.decisionsToTable(alerts, printMachine)
+	*alerts, err = filterDecisions(*alerts, contained != nil && *contained, filter.IPEquals, filter.RangeEquals)
+	if err != nil {
+		return fmt.Errorf("unable to filter decisions: %w", err)
+	}
+
+	// a blocklist entry must not hide a local decision for the same IP
+	err = cli.decisionsToTable(alerts, printMachine, byIP)
 	if err != nil {
 		return fmt.Errorf("unable to print decisions: %w", err)
 	}
@@ -247,7 +263,7 @@ cscli decisions list --origin lists --scenario list_name
 	flags := cmd.Flags()
 
 	flags.SortFlags = false
-	flags.BoolVarP(filter.IncludeCAPI, "all", "a", false, "Include decisions from Central API")
+	flags.BoolVarP(filter.IncludeCAPI, "all", "a", false, "Include decisions from Central API (always included with --ip)")
 	flags.Var(&filter.Since, "since", "restrict to alerts newer than since (ie. 4h, 30d)")
 	flags.Var(&filter.Until, "until", "restrict to alerts older than until (ie. 4h, 30d)")
 	flags.StringVarP(&filter.TypeEquals, "type", "t", "", "restrict to this decision type (ie. ban,captcha)")
@@ -255,8 +271,8 @@ cscli decisions list --origin lists --scenario list_name
 	flags.StringVar(&filter.OriginEquals, "origin", "", fmt.Sprintf("the value to match for the specified origin (%s ...)", strings.Join(types.GetOrigins(), ",")))
 	flags.StringVarP(&filter.ValueEquals, "value", "v", "", "restrict to this value (ie. 1.2.3.4,userName)")
 	flags.StringVarP(&filter.ScenarioEquals, "scenario", "s", "", "restrict to this scenario (ie. crowdsecurity/ssh-bf)")
-	flags.StringVarP(&filter.IPEquals, "ip", "i", "", "restrict to alerts from this source ip (shorthand for --scope ip --value <IP>)")
-	flags.StringVarP(&filter.RangeEquals, "range", "r", "", "restrict to alerts from this source range (shorthand for --scope range --value <RANGE>)")
+	flags.StringVarP(&filter.IPEquals, "ip", "i", "", "only show active decisions that apply to this ip, including ranges that cover it")
+	flags.StringVarP(&filter.RangeEquals, "range", "r", "", "only show active decisions that cover this range (or are inside it, with --contained)")
 	flags.IntVarP(filter.Limit, "limit", "l", 100, "number of alerts to get (use 0 to remove the limit)")
 	flags.BoolVar(noSimu, "no-simu", false, "exclude decisions in simulation mode")
 	flags.BoolVarP(&printMachine, "machine", "m", false, "print machines that triggered decisions")

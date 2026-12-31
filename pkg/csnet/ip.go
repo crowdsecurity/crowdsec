@@ -1,6 +1,8 @@
 package csnet
 
 import (
+	"cmp"
+
 	"github.com/crowdsecurity/crowdsec/pkg/types"
 )
 
@@ -17,6 +19,10 @@ type IP struct {
 	Sfx  int64
 }
 
+func (ip IP) compare(other IP) int {
+	return cmp.Or(cmp.Compare(ip.Addr, other.Addr), cmp.Compare(ip.Sfx, other.Sfx))
+}
+
 type Range struct {
 	Start IP
 	End   IP
@@ -24,6 +30,13 @@ type Range struct {
 
 func (r Range) Size() int {
 	return int(r.Start.size)
+}
+
+// Contains returns true if all the addresses of other are in r.
+func (r Range) Contains(other Range) bool {
+	return r.Start.size == other.Start.size &&
+		r.Start.compare(other.Start) <= 0 &&
+		r.End.compare(other.End) >= 0
 }
 
 func NewRange(anyIP string) (Range, error) {
