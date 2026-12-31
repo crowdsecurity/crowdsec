@@ -201,6 +201,11 @@ func (cli *cliDecisions) list(ctx context.Context, filter apiclient.AlertsListOp
 		return fmt.Errorf("unable to retrieve decisions: %w", err)
 	}
 
+	*alerts, err = filterDecisions(*alerts, contained != nil && *contained, filter.IPEquals, filter.RangeEquals)
+	if err != nil {
+		return fmt.Errorf("unable to filter decisions: %w", err)
+	}
+
 	err = cli.decisionsToTable(alerts, printMachine)
 	if err != nil {
 		return fmt.Errorf("unable to print decisions: %w", err)
@@ -255,8 +260,8 @@ cscli decisions list --origin lists --scenario list_name
 	flags.StringVar(&filter.OriginEquals, "origin", "", fmt.Sprintf("the value to match for the specified origin (%s ...)", strings.Join(types.GetOrigins(), ",")))
 	flags.StringVarP(&filter.ValueEquals, "value", "v", "", "restrict to this value (ie. 1.2.3.4,userName)")
 	flags.StringVarP(&filter.ScenarioEquals, "scenario", "s", "", "restrict to this scenario (ie. crowdsecurity/ssh-bf)")
-	flags.StringVarP(&filter.IPEquals, "ip", "i", "", "restrict to alerts from this source ip (shorthand for --scope ip --value <IP>)")
-	flags.StringVarP(&filter.RangeEquals, "range", "r", "", "restrict to alerts from this source range (shorthand for --scope range --value <RANGE>)")
+	flags.StringVarP(&filter.IPEquals, "ip", "i", "", "only show active decisions that apply to this ip, including ranges that cover it")
+	flags.StringVarP(&filter.RangeEquals, "range", "r", "", "only show active decisions that cover this range (or are inside it, with --contained)")
 	flags.IntVarP(filter.Limit, "limit", "l", 100, "number of alerts to get (use 0 to remove the limit)")
 	flags.BoolVar(noSimu, "no-simu", false, "exclude decisions in simulation mode")
 	flags.BoolVarP(&printMachine, "machine", "m", false, "print machines that triggered decisions")
