@@ -21,6 +21,7 @@ type WatcherAuthRequest struct {
 
 	// machine id
 	// Required: true
+	// Max Length: 255
 	MachineID *string `json:"machine_id"`
 
 	// password
@@ -53,6 +54,10 @@ func (m *WatcherAuthRequest) Validate(formats strfmt.Registry) error {
 func (m *WatcherAuthRequest) validateMachineID(formats strfmt.Registry) error {
 
 	if err := validate.Required("machine_id", "body", m.MachineID); err != nil {
+		return err
+	}
+
+	if err := validate.MaxLength("machine_id", "body", *m.MachineID, 255); err != nil {
 		return err
 	}
 

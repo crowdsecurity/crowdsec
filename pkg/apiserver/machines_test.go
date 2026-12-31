@@ -51,6 +51,56 @@ func TestCreateMachine(t *testing.T) {
 	assert.Empty(t, w.Body.String())
 }
 
+func TestCreateMachineIDValidation(t *testing.T) {
+	ctx := t.Context()
+	router, _ := NewAPITest(t, ctx)
+
+	tests := []struct {
+		machineID string
+		wantCode  int
+	}{
+		{"a1b2c3d4e5f6JTvrUvmPEtdN", http.StatusCreated},
+		{"my-machine_01.example.com", http.StatusCreated},
+		{"agent@192.168.1.1", http.StatusCreated},
+		{"agent@fe80::1%eth0", http.StatusCreated},
+		{"été", http.StatusCreated},
+		{"", http.StatusUnprocessableEntity},
+		{"web-$(id)", http.StatusUnprocessableEntity},
+		{"web-`id`", http.StatusUnprocessableEntity},
+		{"web;id", http.StatusUnprocessableEntity},
+		{"web id", http.StatusUnprocessableEntity},
+		{"web\n", http.StatusUnprocessableEntity},
+		{"web\x1b[31m", http.StatusUnprocessableEntity},
+		{`web\id`, http.StatusUnprocessableEntity},
+		{`web"id`, http.StatusUnprocessableEntity},
+		{"<b>web</b>", http.StatusUnprocessableEntity},
+		{"--all", http.StatusUnprocessableEntity},
+		{strings.Repeat("a", 255), http.StatusCreated},
+		{strings.Repeat("a", 256), http.StatusUnprocessableEntity},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.machineID, func(t *testing.T) {
+			regReq := MachineTest
+			regReq.MachineID = &tc.machineID
+			b, err := json.Marshal(regReq)
+			require.NoError(t, err)
+
+			w := httptest.NewRecorder()
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, "/v1/watchers", strings.NewReader(string(b)))
+			require.NoError(t, err)
+			req.Header.Add("User-Agent", UserAgent)
+			router.ServeHTTP(w, req)
+
+			require.Equal(t, tc.wantCode, w.Code, w.Body.String())
+
+			if tc.wantCode == http.StatusUnprocessableEntity {
+				require.Contains(t, w.Body.String(), "machine_id in body")
+			}
+		})
+	}
+}
+
 func TestCreateMachineWithForwardedFor(t *testing.T) {
 	ctx := t.Context()
 	router, config := NewAPITestForwardedFor(t)
