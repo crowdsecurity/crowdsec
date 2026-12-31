@@ -130,3 +130,82 @@ func TestOrderEventConcurrentPours(t *testing.T) {
 		})
 	}
 }
+
+// bucketRecorder counts the events received by each bucket.
+type bucketRecorder struct {
+	DumbProcessor
+	mu     sync.Mutex
+	events map[*Leaky]int
+}
+
+func (r *bucketRecorder) DeepCopy() any { return r }
+
+func (r *bucketRecorder) OnBucketPour(_ *BucketFactory, msg pipeline.Event, l *Leaky) *pipeline.Event {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	r.events[l]++
+
+	return &msg
+}
+
+// Pourers waiting for their turn while the bucket expires must all use its
+// replacement: splitting the burst over several buckets loses the overflow.
+func TestOrderEventBurstAfterExpiry(t *testing.T) {
+	const pourers = 8
+
+	oldSeed := seed
+	seed = constantName("test")
+	t.Cleanup(func() { seed = oldSeed })
+
+	recorder := &bucketRecorder{events: make(map[*Leaky]int)}
+	holders := []BucketFactory{{Spec: BucketSpec{
+		Name: "burst", Description: "burst", Type: "leaky",
+		Capacity: 1000, LeakSpeed: "1s", Filter: "true", GroupBy: "'same'",
+	}}}
+	holders[0].ret = make(chan pipeline.Event, 2*(pourers+1))
+	require.NoError(t, holders[0].LoadBucket())
+	holders[0].orderEvent = true
+	holders[0].processors = append(holders[0].processors, recorder)
+
+	store := NewBucketStore()
+	pour := func(ts time.Time) error {
+		_, err := PourItemToHolders(t.Context(), pipeline.Event{
+			ExpectMode:    pipeline.TIMEMACHINE,
+			MarshaledTime: ts.Format(time.RFC3339),
+		}, holders, store, nil)
+
+		return err
+	}
+
+	first := time.Unix(0, 0).UTC()
+	require.NoError(t, pour(first))
+
+	// make every pourer queue behind the lock while the expired bucket is still stored
+	order := getPourOrder(holders[0].BucketKey("same"))
+	order.mu.Lock()
+
+	var (
+		wg   sync.WaitGroup
+		errs [pourers]error
+	)
+
+	for p := range pourers {
+		wg.Go(func() { errs[p] = pour(first.Add(24 * time.Hour)) })
+	}
+
+	time.Sleep(50 * time.Millisecond)
+	order.mu.Unlock()
+	wg.Wait()
+
+	for _, err := range errs {
+		require.NoError(t, err)
+	}
+
+	counts := make([]int, 0, len(recorder.events))
+	for _, n := range recorder.events {
+		counts = append(counts, n)
+	}
+
+	require.ElementsMatch(t, []int{1, pourers}, counts, "the burst was split over several buckets")
+}

@@ -274,23 +274,31 @@ func PourItemToHolders(
 		}
 		buckey := holders[idx].BucketKey(groupby)
 
+		// lock before loading: a waiter holding a bucket replaced meanwhile would delete the new one
+		var order *pourOrder
+		if holders[idx].orderEvent {
+			order = getPourOrder(buckey)
+			order.mu.Lock()
+		}
+
 		// we need to either find the existing bucket, or create a new one (if it's the first event to hit it for this partition key)
 		bucket, err := LoadOrStoreBucketFromHolder(ctx, buckey, buckets, &holders[idx], parsed.ExpectMode)
 		if err != nil {
+			if order != nil {
+				order.mu.Unlock()
+			}
+
 			return false, fmt.Errorf("failed to load or store bucket: %w", err)
 		}
 		// finally, pour the even into the bucket
 
-		if bucket.Factory.orderEvent {
-			order := getPourOrder(buckey)
-			order.mu.Lock()
+		if order != nil {
 			order.pending.Add(1)
 		}
 
 		err = PourItemToBucket(ctx, bucket, &holders[idx], buckets, &parsed, collector)
 
-		if bucket.Factory.orderEvent {
-			order := getPourOrder(buckey)
+		if order != nil {
 			order.pending.Wait()
 			order.mu.Unlock()
 		}
