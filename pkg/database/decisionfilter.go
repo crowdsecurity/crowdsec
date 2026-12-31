@@ -112,8 +112,9 @@ func applyDecisionFilter(query *ent.DecisionQuery, filter map[string][]string) (
 func decisionIPv4Filter(decisions *ent.DecisionQuery, contains bool, rng csnet.Range) (*ent.DecisionQuery, error) {
 	if contains {
 		// Decision contains {start_ip,end_ip}
+		// An index can't narrow both start_ip <= x and end_ip >= x, so list the possible starts.
 		return decisions.Where(decision.And(
-			decision.StartIPLTE(rng.Start.Addr),
+			decision.StartIPIn(types.NetworkStarts(rng.Size(), rng.Start.Addr)...),
 			decision.EndIPGTE(rng.End.Addr),
 			decision.IPSizeEQ(int64(rng.Size())))), nil
 	}
@@ -131,6 +132,8 @@ func decisionIPv6Filter(decisions *ent.DecisionQuery, contains bool, rng csnet.R
 		return decisions.Where(decision.And(
 			// matching addr size
 			decision.IPSizeEQ(int64(rng.Size())),
+			// redundant with the conditions below, but it can use the index
+			decision.StartIPIn(types.NetworkStarts(rng.Size(), rng.Start.Addr)...),
 			decision.Or(
 				// decision.start_ip < query.start_ip
 				decision.StartIPLT(rng.Start.Addr),

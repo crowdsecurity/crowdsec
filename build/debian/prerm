@@ -1,8 +1,10 @@
-if [ "$1" = "remove" ]; then
-   systemctl stop crowdsec
-   systemctl disable crowdsec
+#!/bin/sh
+
+set -e
+
+# with --no-start, dh_installsystemd doesn't generate the stop on remove
+if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
+    deb-systemd-invoke stop crowdsec.service crowdsec-hubupdate.timer >/dev/null || true
 fi
 
-if [ "$1" = "upgrade" ]; then
-   systemctl stop crowdsec
-fi
+#DEBHELPER#

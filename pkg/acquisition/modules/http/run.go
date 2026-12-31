@@ -3,7 +3,7 @@ package httpacquisition
 import (
 	"compress/gzip"
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -23,6 +24,28 @@ import (
 	"github.com/crowdsecurity/crowdsec/pkg/metrics"
 	"github.com/crowdsecurity/crowdsec/pkg/pipeline"
 )
+
+// A gzip.Reader allocates ~45KB of decompression state, too much to pay per request.
+var gzipReaderPool sync.Pool
+
+func getGzipReader(r io.Reader) (*gzip.Reader, error) {
+	gz, ok := gzipReaderPool.Get().(*gzip.Reader)
+	if !ok {
+		return gzip.NewReader(r)
+	}
+
+	if err := gz.Reset(r); err != nil {
+		gzipReaderPool.Put(gz)
+		return nil, err
+	}
+
+	return gz, nil
+}
+
+func putGzipReader(gz *gzip.Reader) {
+	_ = gz.Close()
+	gzipReaderPool.Put(gz)
+}
 
 func authorizeRequest(r *http.Request, hc *Configuration) error {
 	if hc.AuthType == "basic_auth" {
@@ -92,12 +115,12 @@ func (s *Source) processRequest(w http.ResponseWriter, r *http.Request, hc *Conf
 	reader := r.Body
 
 	if r.Header.Get("Content-Encoding") == "gzip" {
-		gz, err := gzip.NewReader(r.Body)
+		gz, err := getGzipReader(r.Body)
 		if err != nil {
 			return rejectBody(w, err)
 		}
 
-		defer gz.Close()
+		defer putGzipReader(gz)
 
 		reader = gz
 		if hc.MaxBodySize != nil {
@@ -105,12 +128,28 @@ func (s *Source) processRequest(w http.ResponseWriter, r *http.Request, hc *Conf
 		}
 	}
 
-	decoder := json.NewDecoder(reader)
+	var counter prometheus.Counter
+
+	switch s.metricsLevel {
+	case metrics.AcquisitionMetricsLevelAggregated:
+		counter = metrics.HTTPDataSourceLinesRead.With(prometheus.Labels{"path": hc.Path, "src": "", "datasource_type": ModuleName, "acquis_type": hc.Labels["type"]})
+	case metrics.AcquisitionMetricsLevelFull:
+		counter = metrics.HTTPDataSourceLinesRead.With(prometheus.Labels{"path": hc.Path, "src": srcHost, "datasource_type": ModuleName, "acquis_type": hc.Labels["type"]})
+	case metrics.AcquisitionMetricsLevelNone:
+		// No metrics for this level
+	}
+
+	// Same leniency as encoding/json: events are forwarded verbatim, not validated.
+	decoder := jsontext.NewDecoder(reader, jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true))
+	traceEnabled := s.logger.Logger.IsLevelEnabled(log.TraceLevel)
+
+	// Line.Time is only informative for this streaming-only source, and time.Now() is
+	// slow on some VM clock sources, so take it once per request instead of per line.
+	now := time.Now().UTC()
 
 	for {
-		var message json.RawMessage
-
-		if err := decoder.Decode(&message); err != nil {
+		message, err := decoder.ReadValue()
+		if err != nil {
 			if errors.Is(err, io.EOF) {
 				break
 			}
@@ -121,7 +160,7 @@ func (s *Source) processRequest(w http.ResponseWriter, r *http.Request, hc *Conf
 		line := pipeline.Line{
 			Raw:     string(message),
 			Src:     srcHost,
-			Time:    time.Now().UTC(),
+			Time:    now,
 			Labels:  hc.Labels,
 			Process: true,
 			Module:  s.GetName(),
@@ -134,16 +173,14 @@ func (s *Source) processRequest(w http.ResponseWriter, r *http.Request, hc *Conf
 		evt := pipeline.MakeEvent(s.Config.UseTimeMachine, pipeline.LOG, true)
 		evt.Line = line
 
-		switch s.metricsLevel {
-		case metrics.AcquisitionMetricsLevelAggregated:
-			metrics.HTTPDataSourceLinesRead.With(prometheus.Labels{"path": hc.Path, "src": "", "datasource_type": ModuleName, "acquis_type": hc.Labels["type"]}).Inc()
-		case metrics.AcquisitionMetricsLevelFull:
-			metrics.HTTPDataSourceLinesRead.With(prometheus.Labels{"path": hc.Path, "src": srcHost, "datasource_type": ModuleName, "acquis_type": hc.Labels["type"]}).Inc()
-		case metrics.AcquisitionMetricsLevelNone:
-			// No metrics for this level
+		if counter != nil {
+			counter.Inc()
 		}
 
-		s.logger.Tracef("line to send: %+v", line)
+		// Guarded because boxing line into Tracef's arguments allocates even when trace is off.
+		if traceEnabled {
+			s.logger.Tracef("line to send: %+v", line)
+		}
 
 		out <- evt
 	}

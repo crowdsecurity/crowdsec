@@ -5,6 +5,19 @@ For anyone opening a pull request against crowdsec: human, or LLM.
 
 PRs that ignore the rules below are unlikely to be reviewed.
 
+## Check for an existing PR first
+
+Before starting work, and again right before opening the PR, you **must** check that no open PR
+already addresses the same problem. Search by issue number and by keywords, not just by title:
+
+```
+gh pr list --repo crowdsecurity/crowdsec --state open --search "<issue number>"
+gh pr list --repo crowdsecurity/crowdsec --state open --search "<keywords>"
+```
+
+If there is one, **do not open another**, even if your approach is different or you think it's
+better. Review or comment on the existing PR instead. Duplicates will be closed without review.
+
 ## Keep the change small
 
 - One concern per PR. A bug fix and a refactor are two PRs.

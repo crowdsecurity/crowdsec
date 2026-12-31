@@ -65,4 +65,5 @@ override_dh_fixperms:
 override_dh_installsystemd:
 	install -D -m 644 debian/crowdsec-hubupdate.service debian/crowdsec/usr/lib/systemd/system/crowdsec-hubupdate.service
 	install -D -m 644 debian/crowdsec-hubupdate.timer debian/crowdsec/usr/lib/systemd/system/crowdsec-hubupdate.timer
-	dh_installsystemd
+	# postinst starts crowdsec itself, only if the LAPI port is free
+	dh_installsystemd --no-start --no-restart-after-upgrade crowdsec.service

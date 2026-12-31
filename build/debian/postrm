@@ -1,4 +1,14 @@
+#!/bin/sh
+
+set -e
+
 if [ "$1" = "purge" ]; then
    find /etc/crowdsec -maxdepth 1 -mindepth 1 | grep -v "bouncer" | xargs rm -rf || echo ""
    rm -rf /var/lib/crowdsec
 fi
+
+if [ "$1" = purge ] && [ -x /usr/bin/deb-systemd-helper ]; then
+    deb-systemd-helper purge crowdsec-hubupdate.timer >/dev/null || true
+fi
+
+#DEBHELPER#
