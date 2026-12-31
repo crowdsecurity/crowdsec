@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+	dto "github.com/prometheus/client_model/go"
 	log "github.com/sirupsen/logrus"
 	"github.com/sirupsen/logrus/hooks/test"
 	"github.com/stretchr/testify/assert"
@@ -680,6 +682,112 @@ func TestLiveAcquisitionPartialLine(t *testing.T) {
 			}
 
 			require.Equal(t, tc.expected, got)
+		})
+	}
+}
+
+func findCounterValue(mfs []*dto.MetricFamily, metricName string, wantLabels map[string]string) (float64, bool) {
+	for _, mf := range mfs {
+		if mf.GetName() != metricName {
+			continue
+		}
+
+		for _, m := range mf.GetMetric() {
+			matched := len(m.GetLabel()) == len(wantLabels)
+			if !matched {
+				continue
+			}
+
+			for _, lp := range m.GetLabel() {
+				if want, ok := wantLabels[lp.GetName()]; !ok || want != lp.GetValue() {
+					matched = false
+					break
+				}
+			}
+
+			if matched {
+				return m.GetCounter().GetValue(), true
+			}
+		}
+	}
+
+	return 0, false
+}
+
+func TestOpenFileInitializesZeroMetrics(t *testing.T) {
+	ctx := t.Context()
+
+	tests := []struct {
+		name            string
+		level           metrics.AcquisitionMetricsLevel
+		wantPresent     bool
+		aggregatedLabel bool
+	}{
+		{
+			name:        "full_metrics",
+			level:       metrics.AcquisitionMetricsLevelFull,
+			wantPresent: true,
+		},
+		{
+			name:            "aggregated_metrics",
+			level:           metrics.AcquisitionMetricsLevelAggregated,
+			wantPresent:     true,
+			aggregatedLabel: true,
+		},
+		{
+			name:        "no_metrics",
+			level:       metrics.AcquisitionMetricsLevelNone,
+			wantPresent: false,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			testFile := filepath.Join(t.TempDir(), "empty.log")
+			require.NoError(t, os.WriteFile(testFile, nil, 0o644))
+
+			config := fmt.Sprintf("mode: tail\nfilename: '%s'\nlabels:\n  type: syslog\n", testFile)
+
+			f := fileacquisition.Source{}
+			require.NoError(t, f.Configure(ctx, []byte(config), log.NewEntry(log.New()), tc.level))
+
+			out := make(chan pipeline.Event)
+			tmb := tomb.Tomb{}
+			require.NoError(t, f.StreamingAcquisition(ctx, out, &tmb))
+			t.Cleanup(func() {
+				tmb.Kill(nil)
+				_ = tmb.Wait()
+			})
+
+			reg := prometheus.NewPedanticRegistry()
+			reg.MustRegister(metrics.FileDatasourceLinesRead, metrics.GlobalParserHits)
+
+			mfs, err := reg.Gather()
+			require.NoError(t, err)
+
+			val, found := findCounterValue(mfs, metrics.FileDatasourceLinesReadMetricName, map[string]string{
+				"source":          testFile,
+				"datasource_type": fileacquisition.ModuleName,
+				"acquis_type":     "syslog",
+			})
+			require.Equal(t, tc.wantPresent, found)
+			if tc.wantPresent {
+				require.InDelta(t, 0, val, 0)
+			}
+
+			wantParserSrc := testFile
+			if tc.aggregatedLabel {
+				wantParserSrc = filepath.Base(testFile)
+			}
+
+			pVal, pFound := findCounterValue(mfs, metrics.GlobalParserHitsMetricName, map[string]string{
+				"source": wantParserSrc,
+				"type":   fileacquisition.ModuleName,
+			})
+			require.Equal(t, tc.wantPresent, pFound)
+			if tc.wantPresent {
+				require.InDelta(t, 0, pVal, 0)
+			}
 		})
 	}
 }
