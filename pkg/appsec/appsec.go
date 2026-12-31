@@ -24,6 +24,7 @@ import (
 
 	"github.com/crowdsecurity/crowdsec/pkg/appsec/challenge"
 	"github.com/crowdsecurity/crowdsec/pkg/appsec/cookie"
+	"github.com/crowdsecurity/crowdsec/pkg/appsec/webbotauth"
 	"github.com/crowdsecurity/crowdsec/pkg/cwhub"
 	"github.com/crowdsecurity/crowdsec/pkg/enrichment"
 	"github.com/crowdsecurity/crowdsec/pkg/exprhelpers"
@@ -266,6 +267,7 @@ type AppsecRequestState struct {
 
 	RequireChallenge    bool
 	Fingerprint         *challenge.FingerprintData
+	WebBotAuth          *webbotauth.Result
 	CookiePowDifficulty int  // PoW difficulty proven by the client for the current cookie (0 if no/invalid cookie)
 	ChallengeDifficulty *int // per-request PoW difficulty override (nil = use runtime default)
 
@@ -334,6 +336,15 @@ type AppsecRequestState struct {
 
 	// AllowedProtocolErrors holds the protocol error kinds pre_eval allowed for this request.
 	AllowedProtocolErrors map[ProtocolErrorKind]bool
+}
+
+// Never nil: a nil field access in a hook only fails at runtime, aborting the chain.
+func (s *AppsecRequestState) WebBotAuthResult() *webbotauth.Result {
+	if s.WebBotAuth == nil {
+		return webbotauth.NoneResult()
+	}
+
+	return s.WebBotAuth
 }
 
 // DisallowedProtocolError returns the first protocol error of request that pre_eval did not
@@ -503,6 +514,8 @@ type AppsecRuntimeConfig struct {
 
 	// A pointer, so runners working on a copy of the runtime share budgets.
 	RateLimits *RateLimits
+
+	WebBotAuth webbotauth.Settings
 }
 
 // recordChallengeMetric is kept out of emission so counters still move when no
@@ -674,6 +687,8 @@ type AppsecConfig struct {
 	// are loaded, each later config's non-nil fields override the earlier
 	// values (see LoadByPath).
 	Challenge *challenge.Config `yaml:"challenge"`
+
+	WebBotAuth *webbotauth.Config `yaml:"web_bot_auth"`
 
 	LogLevel *log.Level `yaml:"log_level"`
 	Logger   *log.Entry `yaml:"-"`
@@ -952,6 +967,14 @@ func (wc *AppsecConfig) LoadByPath(file string) error {
 		wc.Challenge.MergeFrom(tmp.Challenge)
 	}
 
+	if tmp.WebBotAuth != nil {
+		if wc.WebBotAuth == nil {
+			wc.WebBotAuth = &webbotauth.Config{}
+		}
+
+		wc.WebBotAuth.MergeFrom(tmp.WebBotAuth)
+	}
+
 	return nil
 }
 
@@ -1152,6 +1175,10 @@ func (wc *AppsecConfig) Build(ctx context.Context, hub *cwhub.Hub) (*AppsecRunti
 
 	// load hooks
 	var err error
+
+	if ret.WebBotAuth, err = wc.WebBotAuth.Settings(); err != nil {
+		return nil, err
+	}
 
 	if ret.CompiledOnLoad, err = buildHookList(ctx, wc.OnLoad, hookOnLoad, nil); err != nil {
 		return nil, err

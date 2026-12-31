@@ -25,6 +25,8 @@ func (*Source) GetMetrics() []prometheus.Collector {
 		metrics.AppsecValidationFailedCounter,
 		metrics.AppsecRateLimited,
 		metrics.AppsecRateLimiters,
+		metrics.AppsecWebBotAuth,
+		metrics.AppsecWebBotAuthBot,
 		metrics.AppsecOutbandParsingHistogram,
 		metrics.AppsecOutOfBandDropped,
 		metrics.AppsecInbandParsingHistogram,
@@ -53,6 +55,8 @@ func (*Source) GetAggregMetrics() []prometheus.Collector {
 		metrics.AppsecValidationFailedCounter,
 		metrics.AppsecRateLimited,
 		metrics.AppsecRateLimiters,
+		metrics.AppsecWebBotAuth,
+		metrics.AppsecWebBotAuthBot,
 		metrics.AppsecInbandParsingHistogram,
 		metrics.AppsecGlobalParsingHistogram,
 	}

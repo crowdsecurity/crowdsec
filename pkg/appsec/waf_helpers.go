@@ -99,6 +99,7 @@ func GetPreEvalEnv(ctx context.Context, w *AppsecRuntimeConfig, state *AppsecReq
 		"IsInBand":                request.IsInBand,
 		"IsOutBand":               request.IsOutBand,
 		"req":                     request.HTTPRequest,
+		"web_bot_auth":            state.WebBotAuthResult(),
 		"hook_vars":               state.HookVars,
 		"RemoveInBandRuleByID":    func(id int) error { return w.RemoveInbandRuleByID(state, id) },
 		"RemoveInBandRuleByName":  func(name string) error { return w.RemoveInbandRuleByName(state, name) },
@@ -166,10 +167,11 @@ func GetPreEvalEnv(ctx context.Context, w *AppsecRuntimeConfig, state *AppsecReq
 
 func GetPostEvalEnv(ctx context.Context, w *AppsecRuntimeConfig, state *AppsecRequestState, request *ParsedRequest) map[string]interface{} {
 	return map[string]interface{}{
-		"IsInBand":    request.IsInBand,
-		"IsOutBand":   request.IsOutBand,
-		"DumpRequest": request.DumpRequest,
-		"req":         request.HTTPRequest,
+		"IsInBand":     request.IsInBand,
+		"IsOutBand":    request.IsOutBand,
+		"DumpRequest":  request.DumpRequest,
+		"req":          request.HTTPRequest,
+		"web_bot_auth": state.WebBotAuthResult(),
 		"SendChallenge": func() error {
 			return w.SendChallenge(ctx, state, request)
 		},
@@ -205,9 +207,10 @@ func GetPostEvalEnv(ctx context.Context, w *AppsecRuntimeConfig, state *AppsecRe
 
 func GetOnChallengeEnv(ctx context.Context, w *AppsecRuntimeConfig, state *AppsecRequestState, request *ParsedRequest) map[string]interface{} {
 	return map[string]interface{}{
-		"req":         request.HTTPRequest,
-		"IsInBand":    request.IsInBand,
-		"fingerprint": state.Fingerprint,
+		"req":          request.HTTPRequest,
+		"web_bot_auth": state.WebBotAuthResult(),
+		"IsInBand":     request.IsInBand,
+		"fingerprint":  state.Fingerprint,
 		"SendChallenge": func() error {
 			return w.SendChallenge(ctx, state, request)
 		},
@@ -275,9 +278,10 @@ func withRequestScore(logger *log.Entry, state *AppsecRequestState) *log.Entry {
 // should do so via pre_eval.
 func GetOnChallengeSubmitEnv(ctx context.Context, w *AppsecRuntimeConfig, state *AppsecRequestState, request *ParsedRequest) map[string]interface{} {
 	return map[string]interface{}{
-		"req":         request.HTTPRequest,
-		"IsInBand":    request.IsInBand,
-		"fingerprint": state.Fingerprint,
+		"req":          request.HTTPRequest,
+		"web_bot_auth": state.WebBotAuthResult(),
+		"IsInBand":     request.IsInBand,
+		"fingerprint":  state.Fingerprint,
 		"RejectSubmission": func(reason string, verbosity ...string) error {
 			if err := w.RejectSubmission(state, reason); err != nil {
 				return err
@@ -372,6 +376,7 @@ func GetOnMatchEnv(ctx context.Context, w *AppsecRuntimeConfig, state *AppsecReq
 	return map[string]interface{}{
 		"evt":                     evt,
 		"req":                     request.HTTPRequest,
+		"web_bot_auth":            state.WebBotAuthResult(),
 		"hook_vars":               state.HookVars,
 		"IsInBand":                request.IsInBand,
 		"IsOutBand":               request.IsOutBand,

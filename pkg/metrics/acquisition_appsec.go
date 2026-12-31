@@ -238,3 +238,24 @@ var AppsecChallengeDynamicModuleEvicted = prometheus.NewCounter(
 		Help: "Total per-epoch dynamic-module cache entries evicted once their epoch left the keyring live window.",
 	},
 )
+
+const AppsecWebBotAuthMetricName = "cs_appsec_web_bot_auth_total"
+
+// Never labeled by the claimed Signature-Agent URL: the client chooses it.
+var AppsecWebBotAuth = prometheus.NewCounterVec(
+	prometheus.CounterOpts{
+		Name: AppsecWebBotAuthMetricName,
+		Help: "Requests carrying a Web Bot Auth signature, by status and, when not valid, reason.",
+	},
+	[]string{"appsec_engine", "status", "reason"},
+)
+
+const AppsecWebBotAuthBotMetricName = "cs_appsec_web_bot_auth_bot_total"
+
+var AppsecWebBotAuthBot = prometheus.NewCounterVec(
+	prometheus.CounterOpts{
+		Name: AppsecWebBotAuthBotMetricName,
+		Help: "Requests verified as sent by a registered bot, by entry name.",
+	},
+	[]string{"appsec_engine", "name"},
+)
