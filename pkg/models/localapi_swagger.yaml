@@ -1033,59 +1033,6 @@ definitions:
     required:
       - scope
       - value
-  Metrics:
-    title: Metrics
-    type: object
-    properties:
-      apil_version:
-        description: the local version of crowdsec/apil
-        type: string
-      bouncers:
-        type: array
-        items:
-            $ref: '#/definitions/MetricsBouncerInfo'
-      machines:
-        type: array
-        items:
-            $ref: '#/definitions/MetricsAgentInfo'
-    required:
-      - apil_version
-      - bouncers
-      - machines
-  MetricsBouncerInfo:
-    title: MetricsBouncerInfo
-    description: Software version info (so we can warn users about out-of-date software). The software name and the version are "guessed" from the user-agent
-    type: object
-    properties:
-      custom_name:
-        type: string
-        description: name of the component
-      name:
-        type: string
-        description: bouncer type (firewall, php ...)
-      version:
-        type: string
-        description: software version
-      last_pull:
-        type: string
-        description: last bouncer pull date
-  MetricsAgentInfo:
-    title: MetricsAgentInfo
-    description: Software version info (so we can warn users about out-of-date software). The software name and the version are "guessed" from the user-agent
-    type: object
-    properties:
-      name:
-        type: string
-        description: name of the component
-      version:
-        type: string
-        description: software version
-      last_update:
-        type: string
-        description: last agent update date
-      last_push:
-        type: string
-        description: last agent push date
   Decision:
     title: Decision
     type: object
@@ -1217,6 +1164,7 @@ definitions:
       - properties:
           hub_items:
             $ref: '#/definitions/HubItems'
+            description: omitted by the LAPI when unchanged since its last push accepted by the CAPI
           datasources:
             type: object
             description: Number of datasources per type
@@ -1237,7 +1185,6 @@ definitions:
               type: string
             description: features enabled on the log processor (log_processor, waf, bot_detection), plus those of the LAPI it runs with in the same process (lapi, capi, papi)
         required:
-          - hub_items
           - datasources
   LapiMetrics:
     title: LapiMetrics
@@ -1268,6 +1215,13 @@ definitions:
         description: log processors metrics
       lapi:
         $ref: '#/definitions/LapiMetrics'
+      batch_id:
+        type: integer
+        format: int64
+        description: set by the LAPI when pushing to the CAPI, UTC timestamp of the first request of the push, the same on all its requests
+      last_in_batch:
+        type: boolean
+        description: set by the LAPI when pushing to the CAPI, on the last request of the push
   BaseMetrics:
     title: BaseMetrics
     type: object

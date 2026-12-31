@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	oaerrors "github.com/go-openapi/errors"
 	"github.com/go-openapi/strfmt"
 	log "github.com/sirupsen/logrus"
 
@@ -28,6 +30,28 @@ func (c *Controller) updateBaseMetrics(ctx context.Context, machineID string, bo
 	}
 }
 
+// requireHubItems adds to err the log processors without hub_items: the schema allows that for
+// the LAPI to CAPI push only.
+func requireHubItems(input *models.AllMetrics, err error) error {
+	var errs []error
+
+	if err != nil {
+		errs = append(errs, err)
+	}
+
+	for i, lp := range input.LogProcessors {
+		if lp != nil && lp.HubItems == nil {
+			errs = append(errs, oaerrors.Required(fmt.Sprintf("log_processors.%d.hub_items", i), "body", nil))
+		}
+	}
+
+	if len(errs) == 0 || (len(errs) == 1 && err != nil) {
+		return err
+	}
+
+	return oaerrors.CompositeValidationError(errs...)
+}
+
 // UsageMetrics receives metrics from log processors and remediation components
 func (c *Controller) UsageMetrics(gctx *gin.Context) {
 	var input models.AllMetrics
@@ -43,7 +67,7 @@ func (c *Controller) UsageMetrics(gctx *gin.Context) {
 		return
 	}
 
-	if err := input.Validate(strfmt.Default); err != nil {
+	if err := requireHubItems(&input, input.Validate(strfmt.Default)); err != nil {
 		// work around a nuisance in the generated code
 		cleanErr := RepeatedPrefixError{
 			OriginalError: err,

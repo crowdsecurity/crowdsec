@@ -19,8 +19,14 @@ import (
 // swagger:model AllMetrics
 type AllMetrics struct {
 
+	// set by the LAPI when pushing to the CAPI, UTC timestamp of the first request of the push, the same on all its requests
+	BatchID int64 `json:"batch_id,omitempty"`
+
 	// lapi
 	Lapi *LapiMetrics `json:"lapi,omitempty"`
+
+	// set by the LAPI when pushing to the CAPI, on the last request of the push
+	LastInBatch bool `json:"last_in_batch,omitempty"`
 
 	// log processors metrics
 	LogProcessors []*LogProcessorsMetrics `json:"log_processors"`

@@ -145,6 +145,25 @@ func TestLPMetrics(t *testing.T) {
 			authType:           PASSWORD,
 		},
 		{
+			name: "missing hub items for LP",
+			body: `
+{
+	"log_processors": [
+	{
+		"version": "1.42",
+		"os": {"name":"foo", "version": "42"},
+		"utc_startup_timestamp": 42,
+		"metrics": [],
+		"feature_flags": ["a", "b", "c"],
+		"datasources": {"file": 42}
+	}
+	]
+}`,
+			expectedStatusCode: http.StatusUnprocessableEntity,
+			expectedResponse:   "log_processors.0.hub_items in body is required",
+			authType:           PASSWORD,
+		},
+		{
 			name: "missing feature flags for LP",
 			body: `
 {

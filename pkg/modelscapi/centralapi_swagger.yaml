@@ -129,37 +129,6 @@ paths:
             $ref: "#/definitions/ErrorResponse"
       security:
         - UserPoolAuthorizer: []
-  /metrics:
-    post:
-      tags:
-        - "watchers"
-      summary: "receive metrics about enrolled machines and bouncers in APIL"
-      description: "receive metrics about enrolled machines and bouncers in APIL"
-      consumes:
-        - "application/json"
-      produces:
-        - "application/json"
-      parameters:
-        - in: "body"
-          name: "MetricsRequest"
-          required: true
-          schema:
-            $ref: "#/definitions/MetricsRequest"
-      responses:
-        "200":
-          description: "200 response"
-          schema:
-            $ref: "#/definitions/SuccessResponse"
-        "400":
-          description: "400 response"
-          schema:
-            $ref: "#/definitions/ErrorResponse"
-        "500":
-          description: "500 response"
-          schema:
-            $ref: "#/definitions/ErrorResponse"
-      security:
-        - UserPoolAuthorizer: []
   /signals:
     post:
       tags:
@@ -667,22 +636,6 @@ definitions:
         pattern: "^[a-zA-Z0-9]+$"
     title: "resetPassword"
     description: "ResetPassword request model"
-  MetricsRequestBouncersItem:
-    type: "object"
-    properties:
-      last_pull:
-        type: "string"
-        description: "last bouncer pull date"
-      custom_name:
-        type: "string"
-        description: "bouncer name"
-      name:
-        type: "string"
-        description: "bouncer type (firewall, php...)"
-      version:
-        type: "string"
-        description: "bouncer version"
-    title: "MetricsBouncerInfo"
   AddSignalsRequestItemSource:
     type: "object"
     required:
@@ -847,38 +800,6 @@ definitions:
     type: "array"
     items:
       $ref: "#/definitions/AddSignalsRequestItemDecisionsItem"
-  MetricsRequestMachinesItem:
-    type: "object"
-    properties:
-      last_update:
-        type: "string"
-        description: "last agent update date"
-      name:
-        type: "string"
-        description: "agent name"
-      last_push:
-        type: "string"
-        description: "last agent push date"
-      version:
-        type: "string"
-        description: "agent version"
-    title: "MetricsAgentInfo"
-  MetricsRequest:
-    type: "object"
-    required:
-      - "bouncers"
-      - "machines"
-    properties:
-      bouncers:
-        type: "array"
-        items:
-          $ref: "#/definitions/MetricsRequestBouncersItem"
-      machines:
-        type: "array"
-        items:
-          $ref: "#/definitions/MetricsRequestMachinesItem"
-    title: "metrics"
-    description: "push metrics model"
   ErrorResponse:
     type: "object"
     required:

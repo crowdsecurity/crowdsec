@@ -2,6 +2,7 @@ package apiserver
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"maps"
 	"net/http"
@@ -11,7 +12,6 @@ import (
 
 	log "github.com/sirupsen/logrus"
 
-	"github.com/crowdsecurity/go-cs-lib/ptr"
 	"github.com/crowdsecurity/go-cs-lib/version"
 
 	"github.com/crowdsecurity/crowdsec/pkg/database/ent"
@@ -34,7 +34,46 @@ const (
 
 	// past that, the console has nothing useful left to do with a snapshot
 	usageMetricsMaxAge = 24 * time.Hour
+
+	// past that, an unchanged hub state is sent again, in case the CAPI lost it
+	hubStateRefresh = 24 * time.Hour
 )
+
+// sentHubState is the hub state of a log processor last accepted by the CAPI.
+type sentHubState struct {
+	hash [sha256.Size]byte
+	at   time.Time
+}
+
+func hubStateHash(items models.HubItems) [sha256.Size]byte {
+	// map keys are sorted: the same state always hashes the same
+	serialized, _ := json.Marshal(items)
+	return sha256.Sum256(serialized)
+}
+
+// lpEnvelope is lpBaseMetrics without the hub state when the CAPI already has it: it is tens of
+// kilobytes per log processor, and rarely changes.
+func (a *apic) lpEnvelope(lp *ent.Machine) *models.LogProcessorsMetrics {
+	met := lpBaseMetrics(lp)
+
+	sent, ok := a.hubStates[met.Name]
+	if ok && time.Since(sent.at) < hubStateRefresh && sent.hash == hubStateHash(met.HubItems) {
+		met.HubItems = nil
+	}
+
+	return met
+}
+
+// rememberHubStates records the hub states the CAPI accepted.
+func (a *apic) rememberHubStates(lps []*models.LogProcessorsMetrics) {
+	now := time.Now()
+
+	for _, lp := range lps {
+		if lp.HubItems != nil {
+			a.hubStates[lp.Name] = sentHubState{hash: hubStateHash(lp.HubItems), at: now}
+		}
+	}
+}
 
 type dbPayload struct {
 	Metrics []*models.DetailedMetrics `json:"metrics"`
@@ -47,6 +86,14 @@ type usageMetricsBatch struct {
 	ids []int
 	// cursor for the next batch
 	lastID int
+	// bytes counted against the budget
+	size int
+	// no rows were left behind it
+	drained bool
+}
+
+func (b *usageMetricsBatch) empty() bool {
+	return len(b.ids) == 0 && len(b.metrics.LogProcessors) == 0 && len(b.metrics.RemediationComponents) == 0
 }
 
 func newUsageMetricsBatch(lps map[string]*models.LogProcessorsMetrics, rcs map[string]*models.RemediationComponentsMetrics, ids []int, lastID int) *usageMetricsBatch {
@@ -159,11 +206,10 @@ func (a *apic) lapiMetrics() *models.LapiMetrics {
 	}
 	ret.Version = new(version.String())
 	ret.FeatureFlags = fflag.Crowdsec.GetEnabledFeatures()
-	// sent with the usage metrics, which don't follow the legacy metrics interval
 	ret.Metrics = []*models.DetailedMetrics{{
 		Meta: &models.MetricsMeta{
 			UtcNowTimestamp:   new(time.Now().UTC().Unix()),
-			WindowSizeSeconds: new(int64(metricsIntervalDefault.Seconds())),
+			WindowSizeSeconds: new(int64(a.usageMetricsInterval.Seconds())),
 		},
 		Items: make([]*models.MetricsDetailItem, 0),
 	}}
@@ -179,6 +225,7 @@ func (a *apic) nextUsageMetricsBatch(ctx context.Context, afterID int, lps map[s
 		rcMetrics = make(map[string]*models.RemediationComponentsMetrics)
 		ids       []int
 		size      int
+		drained   bool
 	)
 
 	lastID := afterID
@@ -219,7 +266,7 @@ readLoop:
 
 				met, ok := lpMetrics[row.GeneratedBy]
 				if !ok {
-					met = lpBaseMetrics(lp)
+					met = a.lpEnvelope(lp)
 					lpMetrics[row.GeneratedBy] = met
 					size += envelopeSize(met)
 				}
@@ -243,6 +290,7 @@ readLoop:
 		}
 
 		if len(rows) < limit {
+			drained = true
 			break
 		}
 	}
@@ -251,7 +299,21 @@ readLoop:
 		return nil, nil
 	}
 
-	return newUsageMetricsBatch(lpMetrics, rcMetrics, ids, lastID), nil
+	if !drained {
+		// a full batch can't tell whether it was the last one, and the last request must say so
+		more, err := a.dbClient.GetUnsentMetrics(ctx, lastID, 1)
+		if err != nil {
+			return nil, err
+		}
+
+		drained = len(more) == 0
+	}
+
+	batch := newUsageMetricsBatch(lpMetrics, rcMetrics, ids, lastID)
+	batch.size = size
+	batch.drained = drained
+
+	return batch, nil
 }
 
 // usageMetricsBatchRefused reports whether the CAPI turned us down over the body itself, in which
@@ -310,7 +372,43 @@ func (a *apic) sendUsageMetricsBatch(ctx context.Context, batch *usageMetricsBat
 	return result
 }
 
-// pushUsageMetrics drains the pending usage metrics, one bounded batch per request.
+// fillUsageMetricsBatch adds the sources not sent yet, without metrics, to the room left in
+// batch, and forgets them. An empty batch takes one even if it is over budget on its own.
+func (a *apic) fillUsageMetricsBatch(batch *usageMetricsBatch, unsentLPs map[string]*ent.Machine, unsentRCs map[string]*ent.Bouncer) {
+	fits := func(met any) bool {
+		n := envelopeSize(met)
+		if !batch.empty() && batch.size+n > a.usageMetricsBatchBytes {
+			return false
+		}
+
+		batch.size += n
+
+		return true
+	}
+
+	for _, name := range slices.Sorted(maps.Keys(unsentLPs)) {
+		met := a.lpEnvelope(unsentLPs[name])
+		if !fits(met) {
+			return
+		}
+
+		batch.metrics.LogProcessors = append(batch.metrics.LogProcessors, met)
+		delete(unsentLPs, name)
+	}
+
+	for _, name := range slices.Sorted(maps.Keys(unsentRCs)) {
+		met := rcBaseMetrics(unsentRCs[name])
+		if !fits(met) {
+			return
+		}
+
+		batch.metrics.RemediationComponents = append(batch.metrics.RemediationComponents, met)
+		delete(unsentRCs, name)
+	}
+}
+
+// pushUsageMetrics drains the pending usage metrics, one bounded batch per request, and reports
+// every log processor and remediation component, so the console sees those without metrics too.
 func (a *apic) pushUsageMetrics(ctx context.Context) {
 	dropped, err := a.dbClient.MarkStaleUsageMetricsAsSent(ctx, time.Now().UTC().Add(-usageMetricsMaxAge))
 	if err != nil {
@@ -336,6 +434,16 @@ func (a *apic) pushUsageMetrics(ctx context.Context) {
 		lps[machine.MachineId] = machine
 	}
 
+	if a.hubStates == nil {
+		a.hubStates = make(map[string]sentHubState)
+	}
+
+	// forget the log processors that are gone
+	maps.DeleteFunc(a.hubStates, func(name string, _ sentHubState) bool {
+		_, ok := lps[name]
+		return !ok
+	})
+
 	rcs := make(map[string]*ent.Bouncer, len(bouncers))
 	for _, bouncer := range bouncers {
 		rcs[bouncer.Name] = bouncer
@@ -345,20 +453,62 @@ func (a *apic) pushUsageMetrics(ctx context.Context) {
 	afterID := 0
 	sent := 0
 
+	// every source goes out once per push, with its metrics or without
+	unsentLPs := maps.Clone(lps)
+	unsentRCs := maps.Clone(rcs)
+
 	// report progress even when the drain stops halfway
 	defer func() {
 		log.Infof("Sent %d usage metrics", sent)
 	}()
 
-	for {
+	stopping := func() bool {
 		select {
 		case <-ctx.Done():
-			return
+			return true
 		case <-a.metricsTomb.Dying():
-			return
+			return true
 		default:
+			return false
+		}
+	}
+
+	// CAPI only takes the list of sources as complete once it has seen the whole batch
+	var batchStartSec int64
+
+	nothingLeft := func() bool {
+		return len(unsentLPs) == 0 && len(unsentRCs) == 0
+	}
+
+	// false when the rest must wait for the next run
+	send := func(batch *usageMetricsBatch, last bool) bool {
+		if lapi != nil {
+			batch.metrics.Lapi = lapi
+			lapi = nil
 		}
 
+		if batchStartSec == 0 {
+			batchStartSec = time.Now().UTC().Unix()
+		}
+
+		batch.metrics.BatchID = batchStartSec
+		batch.metrics.LastInBatch = last
+
+		switch a.sendUsageMetricsBatch(ctx, batch) {
+		case usageMetricsRetryLater:
+			return false
+		case usageMetricsAccepted:
+			sent += len(batch.ids)
+			a.rememberHubStates(batch.metrics.LogProcessors)
+		case usageMetricsDropped:
+		}
+
+		afterID = batch.lastID
+
+		return true
+	}
+
+	for !stopping() {
 		batch, err := a.nextUsageMetricsBatch(ctx, afterID, lps, rcs)
 		if err != nil {
 			log.Errorf("unable to get usage metrics: %s", err)
@@ -366,73 +516,44 @@ func (a *apic) pushUsageMetrics(ctx context.Context) {
 		}
 
 		if batch == nil {
-			if lapi == nil {
-				break
-			}
-
-			batch = newUsageMetricsBatch(nil, nil, nil, afterID)
+			break
 		}
 
-		if lapi != nil {
-			batch.metrics.Lapi = lapi
-			lapi = nil
+		for _, lp := range batch.metrics.LogProcessors {
+			delete(unsentLPs, lp.Name)
 		}
 
-		switch a.sendUsageMetricsBatch(ctx, batch) {
-		case usageMetricsRetryLater:
+		for _, rc := range batch.metrics.RemediationComponents {
+			delete(unsentRCs, rc.Name)
+		}
+
+		if batch.drained {
+			a.fillUsageMetricsBatch(batch, unsentLPs, unsentRCs)
+		}
+
+		last := batch.drained && nothingLeft()
+
+		if !send(batch, last) || last {
 			return
-		case usageMetricsAccepted:
-			sent += len(batch.ids)
-		case usageMetricsDropped:
-		}
-
-		afterID = batch.lastID
-	}
-}
-
-func (a *apic) GetMetrics(ctx context.Context) (*models.Metrics, error) {
-	machines, err := a.dbClient.ListMachines(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	machinesInfo := make([]*models.MetricsAgentInfo, len(machines))
-
-	for i, machine := range machines {
-		machinesInfo[i] = &models.MetricsAgentInfo{
-			Version:    machine.Version,
-			Name:       machine.MachineId,
-			LastUpdate: machine.UpdatedAt.Format(time.RFC3339),
-			LastPush:   ptr.OrEmpty(machine.LastPush).Format(time.RFC3339),
 		}
 	}
 
-	bouncers, err := a.dbClient.ListBouncers(ctx)
-	if err != nil {
-		return nil, err
-	}
+	// what the last batch had no room for, or everything when nothing was pending
+	for !stopping() {
+		batch := newUsageMetricsBatch(nil, nil, nil, afterID)
+		a.fillUsageMetricsBatch(batch, unsentLPs, unsentRCs)
 
-	bouncersInfo := make([]*models.MetricsBouncerInfo, len(bouncers))
-
-	for i, bouncer := range bouncers {
-		lastPull := ""
-		if bouncer.LastPull != nil {
-			lastPull = bouncer.LastPull.Format(time.RFC3339)
+		// only if rows vanished since we saw them: better no last request than an empty one
+		if batch.empty() && lapi == nil {
+			return
 		}
 
-		bouncersInfo[i] = &models.MetricsBouncerInfo{
-			Version:    bouncer.Version,
-			CustomName: bouncer.Name,
-			Name:       bouncer.Type,
-			LastPull:   lastPull,
+		last := nothingLeft()
+
+		if !send(batch, last) || last {
+			return
 		}
 	}
-
-	return &models.Metrics{
-		ApilVersion: new(version.String()),
-		Machines:    machinesInfo,
-		Bouncers:    bouncersInfo,
-	}, nil
 }
 
 func (a *apic) fetchMachineIDs(ctx context.Context) ([]string, error) {
@@ -451,44 +572,26 @@ func (a *apic) fetchMachineIDs(ctx context.Context) ([]string, error) {
 	return ret, nil
 }
 
-// upgradeMetricsInterval switches from the unenrolled to the enrolled interval once the token
-// shows an enrollment: NewAPIC picks the interval from a token that can predate it.
-func (a *apic) upgradeMetricsInterval() bool {
-	if a.metricsInterval != metricsIntervalUnenrolled {
-		return false
-	}
-
-	if enrolled, _ := a.enrollment(); !enrolled {
-		return false
-	}
-
-	a.metricsInterval = metricsIntervalDefault
-
-	return true
-}
-
-// SendMetrics sends metrics to the API server until it receives a stop signal.
+// SendUsageMetrics pushes the usage metrics to CAPI until metricsTomb dies.
 //
-// Metrics are sent at start, then at the randomized metricsIntervalFirst,
-// then at regular metricsInterval. If a change is detected in the list
-// of machines, the next metrics are sent immediately.
-func (a *apic) SendMetrics(ctx context.Context, stop chan bool) {
-	// verify the list of machines every <checkInt> interval
-	const checkInt = 20 * time.Second
-
+// They are sent at start, then at the randomized usageMetricsIntervalFirst, then at regular
+// usageMetricsInterval (longer when not enrolled). A change in the list of machines, or an
+// enrollment, triggers an immediate send, so that the console doesn't wait a full interval to
+// show it.
+func (a *apic) SendUsageMetrics(ctx context.Context) {
 	// intervals must always be > 0
-	metInts := []time.Duration{1 * time.Millisecond, a.metricsIntervalFirst, a.metricsInterval}
+	intervals := []time.Duration{time.Millisecond, a.usageMetricsIntervalFirst, a.usageMetricsInterval}
 
-	log.Infof("Start sending metrics to CrowdSec Central API (interval: %s once, then %s)",
-		metInts[1].Round(time.Second), metInts[2])
+	log.Infof("Start sending usage metrics to CrowdSec Central API (interval: %s once, then %s)",
+		intervals[1].Round(time.Second), intervals[2])
 
 	count := -1
-	nextMetInt := func() time.Duration {
-		if count < len(metInts)-1 {
+	nextInterval := func() time.Duration {
+		if count < len(intervals)-1 {
 			count++
 		}
 
-		return metInts[count]
+		return intervals[count]
 	}
 
 	machineIDs := []string{}
@@ -497,26 +600,25 @@ func (a *apic) SendMetrics(ctx context.Context, stop chan bool) {
 		ids, err := a.fetchMachineIDs(ctx)
 		if err != nil {
 			log.Debugf("unable to get machines (%s), will retry", err)
-
 			return
 		}
 
 		machineIDs = ids
 	}
 
-	// store the list of machine IDs to compare
-	// with the next list
 	reloadMachineIDs()
 
-	checkTicker := time.NewTicker(checkInt)
-	metTicker := time.NewTicker(nextMetInt())
+	wasEnrolled, _ := a.enrollment()
+
+	checkTicker := time.NewTicker(a.usageMetricsCheckInterval)
+	defer checkTicker.Stop()
+
+	ticker := time.NewTicker(nextInterval())
+	defer ticker.Stop()
 
 	for {
 		select {
-		case <-stop:
-			checkTicker.Stop()
-			metTicker.Stop()
-
+		case <-a.metricsTomb.Dying():
 			return
 		case <-checkTicker.C:
 			oldIDs := machineIDs
@@ -524,65 +626,26 @@ func (a *apic) SendMetrics(ctx context.Context, stop chan bool) {
 			reloadMachineIDs()
 
 			if !slices.Equal(oldIDs, machineIDs) {
-				log.Infof("capi metrics: machines changed, immediate send")
-				metTicker.Reset(1 * time.Millisecond)
+				log.Infof("capi usage metrics: machines changed, immediate send")
+				ticker.Reset(time.Millisecond)
 			}
 
-			if a.upgradeMetricsInterval() {
-				log.Infof("capi metrics: instance is enrolled, immediate send, then every %s", a.metricsInterval)
-				metInts[1], metInts[2] = a.metricsInterval, a.metricsInterval
-				metTicker.Reset(1 * time.Millisecond)
-			}
-		case <-metTicker.C:
-			metTicker.Stop()
+			if enrolled, _ := a.enrollment(); enrolled && !wasEnrolled {
+				wasEnrolled = true
 
-			metrics, err := a.GetMetrics(ctx)
-			if err != nil {
-				log.Errorf("unable to get metrics (%s)", err)
-			}
-			// metrics are nil if they could not be retrieved
-			if metrics != nil {
-				log.Info("capi metrics: sending")
-
-				_, _, err = a.apiClient.Metrics.Add(ctx, metrics)
-				if err != nil {
-					csmetrics.CapiErrors.WithLabelValues(csmetrics.CapiOperationMetrics).Inc()
-					log.Errorf("capi metrics: failed: %s", err)
+				// NewAPIC picks the interval from a token that can predate the enrollment
+				if a.usageMetricsInterval == usageMetricsIntervalUnenrolled {
+					a.usageMetricsInterval = usageMetricsInterval
+					intervals[1], intervals[2] = a.usageMetricsInterval, a.usageMetricsInterval
 				}
+
+				log.Infof("capi usage metrics: instance is enrolled, immediate send, then every %s", intervals[2])
+				ticker.Reset(time.Millisecond)
 			}
-
-			metTicker.Reset(nextMetInt())
-		case <-a.metricsTomb.Dying(): // if one apic routine is dying, do we kill the others?
-			checkTicker.Stop()
-			metTicker.Stop()
-			a.pullTomb.Kill(nil)
-			a.pushTomb.Kill(nil)
-
-			return
-		}
-	}
-}
-
-func (a *apic) SendUsageMetrics(ctx context.Context) {
-	firstRun := true
-
-	log.Debugf("Start sending usage metrics to CrowdSec Central API (interval: %s once, then %s)", a.usageMetricsIntervalFirst, a.usageMetricsInterval)
-	ticker := time.NewTicker(a.usageMetricsIntervalFirst)
-
-	for {
-		select {
-		case <-a.metricsTomb.Dying():
-			// The normal metrics routine also kills push/pull tombs, does that make sense ?
-			ticker.Stop()
-			return
 		case <-ticker.C:
-			if firstRun {
-				firstRun = false
-
-				ticker.Reset(a.usageMetricsInterval)
-			}
-
+			ticker.Stop()
 			a.pushUsageMetrics(ctx)
+			ticker.Reset(nextInterval())
 		}
 	}
 }

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -25,7 +24,6 @@ import (
 	"gopkg.in/tomb.v2"
 
 	"github.com/crowdsecurity/go-cs-lib/cstest"
-	"github.com/crowdsecurity/go-cs-lib/version"
 
 	"github.com/crowdsecurity/crowdsec/pkg/apiclient"
 	"github.com/crowdsecurity/crowdsec/pkg/csconfig"
@@ -78,20 +76,12 @@ func getAPIC(t *testing.T, ctx context.Context) *apic {
 			ShareContext:          new(false),
 		},
 		isPulling:              make(chan bool, 1),
+		usageMetricsInterval:   usageMetricsInterval,
 		usageMetricsBatchBytes: usageMetricsBatchBytes,
 		shareSignals:           true,
 		pullBlocklists:         true,
 		pullCommunity:          true,
 	}
-}
-
-func absDiff(a int, b int) int {
-	c := a - b
-	if c < 0 {
-		return -1 * c
-	}
-
-	return c
 }
 
 // safeBuffer collects log output written by a background goroutine while the test reads it.
@@ -290,103 +280,6 @@ func TestNewAPIC(t *testing.T) {
 			tc.action()
 			_, err := NewAPIC(ctx, testConfig, tc.args.dbClient, tc.args.consoleConfig, nil)
 			cstest.RequireErrorContains(t, err, tc.expectedErr)
-		})
-	}
-}
-
-func TestAPICGetMetrics(t *testing.T) {
-	ctx := t.Context()
-
-	cleanUp := func(api *apic) {
-		api.dbClient.Ent.Bouncer.Delete().ExecX(ctx)
-		api.dbClient.Ent.Machine.Delete().ExecX(ctx)
-	}
-	tests := []struct {
-		name           string
-		machineIDs     []string
-		bouncers       []string
-		expectedMetric *models.Metrics
-	}{
-		{
-			name:       "no bouncers nor machines should still have bouncers/machines keys in output",
-			machineIDs: []string{},
-			bouncers:   []string{},
-			expectedMetric: &models.Metrics{
-				ApilVersion: new(version.String()),
-				Bouncers:    []*models.MetricsBouncerInfo{},
-				Machines:    []*models.MetricsAgentInfo{},
-			},
-		},
-		{
-			name:       "simple",
-			machineIDs: []string{"a", "b", "c"},
-			bouncers:   []string{"1", "2", "3"},
-			expectedMetric: &models.Metrics{
-				ApilVersion: new(version.String()),
-				Bouncers: []*models.MetricsBouncerInfo{
-					{
-						CustomName: "1",
-						LastPull:   time.Time{}.Format(time.RFC3339),
-					}, {
-						CustomName: "2",
-						LastPull:   time.Time{}.Format(time.RFC3339),
-					}, {
-						CustomName: "3",
-						LastPull:   time.Time{}.Format(time.RFC3339),
-					},
-				},
-				Machines: []*models.MetricsAgentInfo{
-					{
-						Name:       "a",
-						LastPush:   time.Time{}.Format(time.RFC3339),
-						LastUpdate: time.Time{}.Format(time.RFC3339),
-					},
-					{
-						Name:       "b",
-						LastPush:   time.Time{}.Format(time.RFC3339),
-						LastUpdate: time.Time{}.Format(time.RFC3339),
-					},
-					{
-						Name:       "c",
-						LastPush:   time.Time{}.Format(time.RFC3339),
-						LastUpdate: time.Time{}.Format(time.RFC3339),
-					},
-				},
-			},
-		},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			apiClient := getAPIC(t, ctx)
-			cleanUp(apiClient)
-
-			for i, machineID := range tc.machineIDs {
-				apiClient.dbClient.Ent.Machine.Create().
-					SetMachineId(machineID).
-					SetPassword(testPassword.String()).
-					SetIpAddress(fmt.Sprintf("1.2.3.%d", i)).
-					SetScenarios("crowdsecurity/test").
-					SetLastPush(time.Time{}).
-					SetUpdatedAt(time.Time{}).
-					ExecX(ctx)
-			}
-
-			for i, bouncerName := range tc.bouncers {
-				apiClient.dbClient.Ent.Bouncer.Create().
-					SetIPAddress(fmt.Sprintf("1.2.3.%d", i)).
-					SetName(bouncerName).
-					SetAPIKey("foobar").
-					SetRevoked(false).
-					SetLastPull(time.Time{}).
-					ExecX(ctx)
-			}
-
-			foundMetrics, err := apiClient.GetMetrics(ctx)
-			require.NoError(t, err)
-
-			assert.Equal(t, tc.expectedMetric.Bouncers, foundMetrics.Bouncers)
-			assert.Equal(t, tc.expectedMetric.Machines, foundMetrics.Machines)
 		})
 	}
 }
