@@ -61,6 +61,8 @@ func (*CancelProcessor) AfterBucketPour(_ *BucketFactory, msg pipeline.Event, _ 
 }
 
 func (p *CancelProcessor) OnBucketInit(f *BucketFactory) error {
+	p.Debug = f.Spec.Debug
+
 	var err error
 	var compiledExpr struct {
 		CancelOnFilter *vm.Program
@@ -88,9 +90,6 @@ func (p *CancelProcessor) OnBucketInit(f *BucketFactory) error {
 		return err
 	}
 	p.CancelOnFilter = compiledExpr.CancelOnFilter
-	if f.Spec.Debug {
-		p.Debug = true
-	}
 	cancelExprCacheLock.Lock()
 	cancelExprCache[f.Spec.CancelOnFilter] = compiledExpr
 	cancelExprCacheLock.Unlock()
