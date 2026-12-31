@@ -28,6 +28,7 @@ func (cli *cliBot) NewCommand() *cobra.Command {
 
 	cmd.AddCommand(cli.newMatchCmd())
 	cmd.AddCommand(cli.newFsidCmd())
+	cmd.AddCommand(cli.newAuthCmd())
 
 	return cmd
 }
