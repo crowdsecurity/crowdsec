@@ -16,7 +16,7 @@ import (
 // on leak
 
 var (
-	uniqExprCache     map[string]vm.Program
+	uniqExprCache     = make(map[string]vm.Program)
 	uniqExprCacheLock sync.Mutex
 )
 
@@ -53,10 +53,6 @@ func (*UniqProcessor) AfterBucketPour(_ *BucketFactory, msg pipeline.Event, _ *L
 }
 
 func (p *UniqProcessor) OnBucketInit(f *BucketFactory) error {
-	if uniqExprCache == nil {
-		uniqExprCache = make(map[string]vm.Program)
-	}
-
 	uniqExprCacheLock.Lock()
 	if compiled, ok := uniqExprCache[f.Spec.Distinct]; ok {
 		uniqExprCacheLock.Unlock()
