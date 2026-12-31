@@ -11,6 +11,7 @@ import (
 
 	"github.com/crowdsecurity/crowdsec/pkg/csnet"
 	"github.com/crowdsecurity/crowdsec/pkg/database/ent"
+	"github.com/crowdsecurity/crowdsec/pkg/types"
 )
 
 func TestAlertIPFilterMatchesOneDecision(t *testing.T) {
@@ -230,4 +231,103 @@ func TestAlertIPFilter(t *testing.T) {
 			require.Equal(t, kept, list(nil, "sort", "ASC"))
 		})
 	}
+}
+
+// An alert has no decision if no profile matched, or if they were deleted.
+func TestAlertIPFilterMatchesSource(t *testing.T) {
+	sources := []struct {
+		name  string
+		scope string
+		value string
+	}{
+		{"v4", types.Ip, "10.1.2.3"},
+		{"v4 other", types.Ip, "10.1.2.30"},
+		{"v4 range", types.Range, "10.1.2.0/24"},
+		{"v4 wide range", types.Range, "10.0.0.0/8"},
+		{"v6", types.Ip, "2001:db8::1"},
+		{"v6 range", types.Range, "2001:db8::/64"},
+		{"other scope", "username", "10.1.2.3"},
+	}
+
+	tests := []struct {
+		name   string
+		filter map[string][]string
+		want   []string
+	}{
+		{"v4", map[string][]string{"ip": {"10.1.2.3"}}, []string{"v4 wide range", "v4 range", "v4"}},
+		{"v4 as a range", map[string][]string{"range": {"10.1.2.3/32"}}, []string{"v4 wide range", "v4 range", "v4"}},
+		{"v4 exact", map[string][]string{"ip": {"10.1.2.3"}, "contains": {"false"}}, []string{"v4"}},
+		{"v4 in the ranges only", map[string][]string{"ip": {"10.1.2.4"}}, []string{"v4 wide range", "v4 range"}},
+		{"v4 no match", map[string][]string{"ip": {"11.1.2.3"}}, nil},
+		{"v4 range", map[string][]string{"range": {"10.1.2.0/24"}}, []string{"v4 wide range", "v4 range"}},
+		{"v4 range with host bits", map[string][]string{"range": {"10.1.2.3/24"}}, []string{"v4 wide range", "v4 range"}},
+		{"v4 range, not a smaller one", map[string][]string{"range": {"10.1.0.0/16"}}, []string{"v4 wide range"}},
+		{"v4 range exact", map[string][]string{"range": {"10.1.2.0/24"}, "contains": {"false"}}, []string{"v4 range"}},
+		{"v6", map[string][]string{"ip": {"2001:db8::1"}}, []string{"v6 range", "v6"}},
+		{"v6 long form", map[string][]string{"ip": {"2001:0DB8:0::0001"}}, []string{"v6 range", "v6"}},
+		{"v6 range", map[string][]string{"range": {"2001:db8::/64"}}, []string{"v6 range"}},
+		{"v6 no match", map[string][]string{"ip": {"2001:db9::1"}}, nil},
+		{"without active decision", map[string][]string{"ip": {"10.1.2.3"}, "contains": {"false"}, "has_active_decision": {"false"}}, []string{"v4"}},
+		{"other filters still apply", map[string][]string{"ip": {"10.1.2.3"}, "scenario": {"v4 other"}}, nil},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			c := getDBClient(t, ctx)
+
+			for _, s := range sources {
+				require.NoError(t, c.Ent.Alert.Create().
+					SetScenario(s.name).SetSourceScope(s.scope).SetSourceValue(s.value).Exec(ctx))
+			}
+
+			alerts, err := c.QueryAlertWithFilter(ctx, tc.filter)
+			require.NoError(t, err)
+
+			var got []string
+			for _, a := range alerts {
+				got = append(got, a.Scenario)
+			}
+
+			require.Equal(t, tc.want, got)
+
+			deleted, err := c.DeleteAlertWithFilter(ctx, tc.filter)
+			require.NoError(t, err)
+			require.Equal(t, len(tc.want), deleted)
+
+			left, err := c.Ent.Alert.Query().Count(ctx)
+			require.NoError(t, err)
+			require.Equal(t, len(sources)-len(tc.want), left)
+		})
+	}
+}
+
+// Deleting an alert deletes its decisions, so the source must not match an alert that bans something else.
+func TestAlertIPFilterKeepsOtherDecisions(t *testing.T) {
+	ctx := t.Context()
+	c := getDBClient(t, ctx)
+
+	owner, err := c.Ent.Alert.Create().
+		SetScenario("test").SetSourceScope(types.Ip).SetSourceValue("10.1.2.3").Save(ctx)
+	require.NoError(t, err)
+
+	require.NoError(t, c.Ent.Decision.Create().
+		SetUntil(time.Now().UTC().Add(time.Hour)).
+		SetScenario("test").
+		SetType("ban").
+		SetScope(types.Country).
+		SetValue("FR").
+		SetOrigin("test").
+		SetOwner(owner).
+		Exec(ctx))
+
+	for _, contains := range []string{"true", "false"} {
+		deleted, err := c.DeleteAlertWithFilter(ctx, map[string][]string{"ip": {"10.1.2.3"}, "contains": {contains}})
+		require.NoError(t, err)
+		require.Zero(t, deleted)
+	}
+
+	count, err := c.Ent.Decision.Query().Count(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 1, count)
 }
