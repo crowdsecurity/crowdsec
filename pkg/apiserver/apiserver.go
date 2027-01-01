@@ -205,15 +205,26 @@ func NewServer(ctx context.Context, config *csconfig.LocalApiServerCfg, accessLo
 		log.Info("Loading CAPI manager")
 
 		apiClient, err = NewAPIC(ctx, config.OnlineClient, dbClient, config.ConsoleConfig, config.CapiWhitelists)
-		if err != nil {
-			return nil, err
-		}
 
-		log.Infof("CAPI manager configured successfully")
+		capiUnavailable := errors.Is(err, errCAPIUnavailable)
+
+		switch {
+		case capiUnavailable:
+			// the client logs in again on its next request
+			log.Errorf("Starting without CAPI, will retry later: %s", err)
+		case err != nil:
+			return nil, err
+		default:
+			log.Infof("CAPI manager configured successfully")
+		}
 
 		controller.AlertsAddChan = apiClient.AlertsAddChan
 
-		if apiClient.apiClient.IsEnrolled() {
+		switch {
+		case capiUnavailable:
+			// the enrollment is read from the token, and PAPI is only set up here
+			log.Warn("Can't tell if the machine is enrolled in the console. If it is, restart crowdsec when CAPI is available to synchronize with the console")
+		case apiClient.apiClient.IsEnrolled():
 			log.Info("Machine is enrolled in the console, Loading PAPI Client")
 
 			logLevel := cmp.Or(config.PapiLogLevel, config.LogLevel)
@@ -224,7 +235,7 @@ func NewServer(ctx context.Context, config *csconfig.LocalApiServerCfg, accessLo
 			}
 
 			controller.DecisionDeleteChan = papiClient.Channels.DeleteDecisionChannel
-		} else {
+		default:
 			log.Error("Machine is not enrolled in the console, can't synchronize with the console")
 		}
 	}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/netip"
@@ -290,6 +291,77 @@ func TestNewAPIC(t *testing.T) {
 			tc.action()
 			_, err := NewAPIC(ctx, testConfig, tc.args.dbClient, tc.args.consoleConfig, nil)
 			cstest.RequireErrorContains(t, err, tc.expectedErr)
+		})
+	}
+}
+
+func TestNewServerCAPILogin(t *testing.T) {
+	const loginURL = "http://foobar/v3/watchers/login"
+
+	tests := []struct {
+		name        string
+		responder   httpmock.Responder
+		expectedErr string
+	}{
+		{
+			name:      "no answer",
+			responder: httpmock.NewErrorResponder(errors.New("no route to host")),
+		},
+		{
+			name:      "server error",
+			responder: httpmock.NewStringResponder(http.StatusBadGateway, ""),
+		},
+		{
+			name:        "refused credentials",
+			responder:   httpmock.NewStringResponder(http.StatusForbidden, ""),
+			expectedErr: "authenticate watcher (foo): API error: http code 403",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+
+			httpmock.Activate()
+			defer httpmock.DeactivateAndReset()
+
+			httpmock.RegisterResponder("POST", loginURL, tc.responder)
+
+			config := LoadTestConfig(t).API.Server
+			config.OnlineClient = &csconfig.OnlineApiClientCfg{
+				Credentials: &csconfig.ApiCredentialsCfg{URL: "http://foobar/", Login: "foo", Password: "bar"},
+				Sharing:     new(true),
+				PullConfig:  csconfig.CapiPullConfig{Community: new(true), Blocklists: new(true)},
+			}
+
+			server, err := NewServer(ctx, config, nil)
+			cstest.RequireErrorContains(t, err, tc.expectedErr)
+
+			if tc.expectedErr != "" {
+				return
+			}
+
+			// CAPI is back: the next request must log in by itself
+			token := testJWT(t, jwt.MapClaims{})
+
+			httpmock.RegisterResponder("POST", loginURL, httpmock.NewBytesResponder(
+				http.StatusOK, jsonMarshalX(models.WatcherAuthResponse{
+					Code:   http.StatusOK,
+					Expire: time.Now().Add(time.Hour).UTC().Format(time.RFC3339),
+					Token:  token,
+				}),
+			))
+
+			var authorization string
+
+			httpmock.RegisterResponder("GET", "http://foobar/v3/decisions/stream", func(req *http.Request) (*http.Response, error) {
+				authorization = req.Header.Get("Authorization")
+				return httpmock.NewStringResponse(http.StatusOK, "{}"), nil
+			})
+
+			_, _, err = server.apic.apiClient.Decisions.GetStreamV3(ctx, apiclient.DecisionsStreamOpts{})
+			require.NoError(t, err)
+			require.Equal(t, "Bearer "+token, authorization)
 		})
 	}
 }
