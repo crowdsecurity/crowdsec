@@ -274,6 +274,9 @@ func NewAPIC(ctx context.Context, config *csconfig.OnlineApiClientCfg, dbClient 
 	return ret, err
 }
 
+// errCAPIUnavailable means the login got no answer or a server error, as opposed to being refused.
+var errCAPIUnavailable = errors.New("CAPI is unavailable")
+
 // Authenticate ensures the API client is authorized to communicate with the CAPI.
 // It attempts to reuse a previously saved JWT token from the database, falling back to
 // an authentication request if the token is missing, invalid, or expired.
@@ -301,13 +304,20 @@ func (a *apic) Authenticate(ctx context.Context, config *csconfig.OnlineApiClien
 
 	password := strfmt.Password(config.Credentials.Password)
 
-	authResp, _, err := a.apiClient.Auth.AuthenticateWatcher(ctx, models.WatcherAuthRequest{
+	authResp, resp, err := a.apiClient.Auth.AuthenticateWatcher(ctx, models.WatcherAuthRequest{
 		MachineID: &config.Credentials.Login,
 		Password:  &password,
 		Scenarios: scenarios,
 	})
 	if err != nil {
-		return fmt.Errorf("authenticate watcher (%s): %w", config.Credentials.Login, err)
+		err = fmt.Errorf("authenticate watcher (%s): %w", config.Credentials.Login, err)
+
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) || (resp != nil && resp.Response.StatusCode >= http.StatusInternalServerError) {
+			return fmt.Errorf("%w: %w", errCAPIUnavailable, err)
+		}
+
+		return err
 	}
 
 	if err = transport.Expiration.UnmarshalText([]byte(authResp.Expire)); err != nil {
