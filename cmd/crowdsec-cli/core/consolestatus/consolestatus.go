@@ -4,6 +4,7 @@ package consolestatus
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 
@@ -99,6 +100,10 @@ func QueryPAPIInfo(ctx context.Context, serverCfg *csconfig.LocalApiServerCfg, d
 
 	perms, err := papi.GetPermissions(ctx)
 	if err != nil {
+		if planErr, ok := errors.AsType[apiserver.PAPIPlanError](err); ok {
+			return PAPIInfo{}, planErr
+		}
+
 		return PAPIInfo{}, fmt.Errorf("unable to get PAPI permissions: %w", err)
 	}
 
