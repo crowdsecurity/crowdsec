@@ -34,9 +34,9 @@ func TestPAPIPermissions(t *testing.T) {
 		body    string
 		wantErr string
 	}{
-		{"plan restriction", 402, `{"error":"Polling requires a premium plan"}`, "Polling requires a premium plan (402)"},
-		{"missing message", 402, `{}`, "unable to get PAPI permissions: unable to query PAPI :  (402)"},
-		{"empty message", 402, `{"error":""}`, "unable to get PAPI permissions: unable to query PAPI :  (402)"},
+		{"plan restriction", 402, `{"error":"Forbidden for plan ''"}`, "Polling API requires a premium console account"},
+		{"server explanation", 402, `{"error":"Polling requires a premium plan"}`, "Polling requires a premium plan"},
+		{"missing message", 402, `{}`, "Polling API requires a premium console account"},
 		{"empty body", 402, "", "unable to get PAPI permissions: failed to decode response: EOF"},
 		{"invalid request", 400, `{"error":"Bad request"}`, "unable to get PAPI permissions: unable to query PAPI : Bad request (400)"},
 		{"success", 200, `{"status":"ok","plan":"premium","categories":["alerts","decisions"]}`, ""},

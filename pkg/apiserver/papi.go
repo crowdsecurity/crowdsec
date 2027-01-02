@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -79,11 +80,15 @@ type PapiPermCheckError struct {
 	Error string `json:"error"`
 }
 
-// PAPIPlanError carries the server's explanation for a plan restriction.
+// PAPIPlanError reports a plan restriction on the Polling API.
 type PAPIPlanError string
 
 func (e PAPIPlanError) Error() string {
-	return string(e) + " (402)"
+	if e == "" || strings.HasPrefix(string(e), "Forbidden for plan") {
+		return "Polling API requires a premium console account"
+	}
+
+	return string(e)
 }
 
 type PapiPermCheckSuccess struct {
@@ -191,7 +196,7 @@ func (p *Papi) GetPermissions(ctx context.Context) (PapiPermCheckSuccess, error)
 			return PapiPermCheckSuccess{}, fmt.Errorf("failed to decode response: %w", err)
 		}
 
-		if resp.StatusCode == http.StatusPaymentRequired && errResp.Error != "" {
+		if resp.StatusCode == http.StatusPaymentRequired {
 			return PapiPermCheckSuccess{}, PAPIPlanError(errResp.Error)
 		}
 
